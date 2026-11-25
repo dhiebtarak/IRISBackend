@@ -57,6 +57,7 @@ public sealed class ContractUmrGenerator : IContractUmrGenerator
     public static IReadOnlyDictionary<string, string> ContractTypeCodes { get; } =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            [ContractConstants.FacultativeType] = "F"
+            [ContractConstants.FacultativeType] = "F",
+            ["XOL"] = "X"
         };
 }

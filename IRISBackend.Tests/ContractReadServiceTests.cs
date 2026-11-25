@@ -106,7 +106,7 @@ namespace IRISBackend.Tests
             Assert.Equal(1, result.Value.SlipAvailability.MissingSlipCount);
             Assert.False(result.Value.HasAvoir);
             Assert.Equal("DEBIT_NOTE", result.Value.ContractDocumentType);
-            Assert.Empty(result.Value.ContractDocumentDownloadUrl);
+            Assert.Equal($"/api/back-office/contracts/{result.Value.IdContract}/financial-note/pdf",result.Value.ContractDocumentDownloadUrl);
         }
 
         [Fact]
@@ -129,7 +129,7 @@ namespace IRISBackend.Tests
             Assert.True(result.Succeeded);
             Assert.True(result.Value!.HasAvoir);
             Assert.Equal("CREDIT_NOTE", result.Value.ContractDocumentType);
-            Assert.Empty(result.Value.ContractDocumentDownloadUrl);
+            Assert.Equal($"/api/back-office/contracts/{result.Value.IdContract}/financial-note/pdf",result.Value.ContractDocumentDownloadUrl);
         }
 
         [Fact]
@@ -404,6 +404,8 @@ namespace IRISBackend.Tests
 
         private sealed class FakeContractRepository : IContractRepository
         {
+        public Task<Contract?> GetXolContractAsync(int id, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
             public ContractDashboardData DashboardData { get; init; } = new();
 
             public Contract? OverviewContract { get; init; }

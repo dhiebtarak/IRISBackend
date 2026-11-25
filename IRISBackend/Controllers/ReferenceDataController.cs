@@ -30,6 +30,12 @@ namespace IRISBackend.Controllers
             return FromServiceResult(result);
         }
 
+        [HttpGet("xol-options")]
+        public IActionResult GetXolOptions([FromServices] IConfiguration configuration) => Ok(new {
+            xolTypes=configuration.GetSection("Xol:Types").Get<string[]>() ?? [],
+            lossBases=configuration.GetSection("Xol:LossBases").Get<string[]>() ?? []
+        });
+
         [HttpGet("currencies")]
         [ProducesResponseType(typeof(IEnumerable<CurrencyReferenceDto>), StatusCodes.Status200OK)]
         public async Task<IActionResult> GetCurrencies(CancellationToken cancellationToken)

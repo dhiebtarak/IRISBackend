@@ -313,6 +313,7 @@ builder.Services.AddScoped<ILoginAuditRepository, LoginAuditRepository>();
 builder.Services.AddScoped<ICounterpartyRepository, CounterpartyRepository>();
 builder.Services.AddScoped<IReferenceDataRepository, ReferenceDataRepository>();
 builder.Services.AddScoped<IContractRepository, ContractRepository>();
+builder.Services.AddScoped<IXolContractService, XolContractService>();
 builder.Services.AddScoped<IContractPlacementRepository, ContractPlacementRepository>();
 builder.Services.AddScoped<ICoverageRepository, CoverageRepository>();
 builder.Services.AddHttpContextAccessor();

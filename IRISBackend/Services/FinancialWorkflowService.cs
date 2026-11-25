@@ -996,10 +996,12 @@ public sealed partial class FinancialWorkflowService : IFinancialWorkflowService
             var currency = first.IdCurrencyNavigation;
             var reinsurer = first.IdCounterpartyNavigation;
             var account = accountSelection.Account!;
-            var signedPremiumTotal = lines.Where(line => !IsAvoirSource(line.SourceType))
-                .Sum(line => Math.Abs(line.NetPayableAmount!.Value));
-            var signedAvoirTotal = lines.Where(line => IsAvoirSource(line.SourceType))
-                .Sum(line => -Math.Abs(line.NetPayableAmount!.Value));
+            var precision = PanelRemittanceCalculator.Precision(currency.DecimalPlaces);
+            var signedAmounts = RoundClosingSignedAmounts(lines, precision);
+            var signedPremiumTotal = lines.Select((line, index) => (line, index)).Where(item => !IsAvoirSource(item.line.SourceType))
+                .Sum(item => signedAmounts[item.index]);
+            var signedAvoirTotal = lines.Select((line, index) => (line, index)).Where(item => IsAvoirSource(item.line.SourceType))
+                .Sum(item => signedAmounts[item.index]);
             var netPayable = signedPremiumTotal + signedAvoirTotal;
             if (netPayable <= 0m)
                 return Conflict("NET_AMOUNT_NOT_PAYABLE",
@@ -1023,12 +1025,10 @@ public sealed partial class FinancialWorkflowService : IFinancialWorkflowService
                 TotalAmount = netPayable,
                 Status = "AwaitingFinanceDisbursement"
             };
-            var precision = PanelRemittanceCalculator.Precision(currency.DecimalPlaces);
             closing.TotalInWords = AmountInWords(netPayable, currency.CurrencyCode, precision);
-            foreach (var line in lines)
+            foreach (var (line, index) in lines.Select((line, index) => (line, index)))
             {
-                var signedAmount = IsAvoirSource(line.SourceType)
-                    ? -Math.Abs(line.NetPayableAmount!.Value) : Math.Abs(line.NetPayableAmount!.Value);
+                var signedAmount = signedAmounts[index];
                 closing.Lines.Add(new OutgoingClosingLine { Remittance = line, PayableAmount = signedAmount });
                 line.Status = "AwaitingFinanceDisbursement";
                 line.ClosingIssuedDate = DateOnly.FromDateTime(now);

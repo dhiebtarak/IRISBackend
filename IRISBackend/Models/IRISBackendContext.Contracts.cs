@@ -8,6 +8,7 @@ public partial class IRISBackendContext
 
     partial void OnModelCreatingPartial(ModelBuilder modelBuilder)
     {
+        ConfigureXol(modelBuilder);
         ConfigureAccessActivity(modelBuilder);
         ConfigureClaimsWorkflow(modelBuilder);
         ConfigureCounterpartyContacts(modelBuilder);

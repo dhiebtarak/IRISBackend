@@ -706,6 +706,8 @@ namespace IRISBackend.Tests
 
         private sealed class FakeContractRepository : IContractRepository
         {
+        public Task<Contract?> GetXolContractAsync(int id, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
             private readonly FakeReferenceDataRepository _referenceDataRepository;
             private int _nextContractId = 1;
             private int _nextContractFacId = 1;

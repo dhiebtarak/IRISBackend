@@ -43,6 +43,7 @@ namespace IRISBackend.Services
             foreach (var item in items)
             {
                 item.Status = ContractConstants.NormalizeStatus(item.Status);
+                if(item.ContractType == ContractTypeNames.TreatyNonProportional) item.ContractType = "XOL";
             }
 
             return ServiceResult<PagedResponseDto<ContractListItemDto>>.Success(new PagedResponseDto<ContractListItemDto>
@@ -77,6 +78,9 @@ namespace IRISBackend.Services
                 })
                 .OrderBy(status => status.Status)
                 .ToArray();
+
+            foreach(var recent in data.RecentContracts)
+                if(recent.ContractType == ContractTypeNames.TreatyNonProportional) recent.ContractType = "XOL";
 
             var distribution = statusCounts
                 .Select(status => new ContractWorkflowDistributionDto

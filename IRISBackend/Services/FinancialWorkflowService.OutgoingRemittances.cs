@@ -171,8 +171,11 @@ public sealed partial class FinancialWorkflowService
             if (invoiceAmount <= 0m || allocatedAmount + invoiceAmount <= 0m)
                 throw new OutgoingRemittanceValidationException(
                     $"Invoice {invoice.InvoiceNumber} has an invalid amount for remittance generation.");
-            var credits = await _db.InvoiceCreditApplications.AsNoTracking()
+            var credits = await _db.InvoiceCreditApplications.AsNoTrackingWithIdentityResolution()
                 .Include(application => application.AvoirInvoiceNavigation).ThenInclude(avoir => avoir.PanelAllocations)
+                    .ThenInclude(line => line.IdPanelNavigation).ThenInclude(panel => panel.IdCounterpartyNavigation).ThenInclude(counterparty => counterparty.TypeAssignments)
+                .Include(application => application.AvoirInvoiceNavigation).ThenInclude(avoir => avoir.PanelAllocations)
+                    .ThenInclude(line => line.IdCounterpartyNavigation).ThenInclude(counterparty => counterparty.TypeAssignments)
                 .Where(application => application.IsActive && application.IdBankReceipt == receipt.IdBankReceipt
                     && application.TargetInvoiceId == invoice.IdInvoice)
                 .ToListAsync(ct);
@@ -308,6 +311,15 @@ public sealed partial class FinancialWorkflowService
             allocated += result[index];
         }
         return result;
+    }
+
+    private static decimal[] RoundClosingSignedAmounts(IReadOnlyList<RemittanceRef> lines, int precision)
+    {
+        if (lines.Count == 0) return [];
+        var amounts = lines.Select(line => RoundMoney(SignedRemainingPayable(line), precision)).ToArray();
+        var total = RoundMoney(lines.Sum(SignedRemainingPayable), precision);
+        amounts[^1] = RoundMoney(amounts[^1] + total - amounts.Sum(), precision);
+        return amounts;
     }
 
     private static decimal RoundMoney(decimal amount, int precision) =>
@@ -820,9 +832,8 @@ public sealed partial class FinancialWorkflowService
         var first = lines[0];
         var currency = first.IdCurrencyNavigation;
         var precision = PanelRemittanceCalculator.Precision(currency.DecimalPlaces);
-        var signedAmounts = lines.Select(line => RoundMoney(SignedRemainingPayable(line), precision)).ToArray();
-        var signedTotal = RoundMoney(lines.Sum(SignedRemainingPayable), precision);
-        signedAmounts[^1] = RoundMoney(signedAmounts[^1] + signedTotal - signedAmounts.Sum(), precision);
+        var signedAmounts = RoundClosingSignedAmounts(lines, precision);
+        var signedTotal = signedAmounts.Sum();
         if (signedTotal <= 0m)
             return Failure<PrintablePaymentDocumentDto>("The selected reinsurer Premium/Avoir lines have no positive net amount payable.", status: StatusCodes.Status409Conflict);
         var now = DateTime.UtcNow;

@@ -31,10 +31,10 @@ namespace IRISBackend.Services
             },
             new()
             {
-                Code = "NON_PROPORTIONAL",
-                DisplayName = "Non-Proportional",
-                Description = "Excess-of-loss protection for a portfolio.",
-                IsImplemented = false
+                Code = "XOL",
+                DisplayName = "XOL",
+                Description = "Excess of Loss protection for a portfolio.",
+                IsImplemented = true
             }
         ];
 
