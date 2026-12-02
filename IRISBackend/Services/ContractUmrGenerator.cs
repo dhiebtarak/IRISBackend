@@ -58,6 +58,8 @@ public sealed class ContractUmrGenerator : IContractUmrGenerator
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             [ContractConstants.FacultativeType] = "F",
-            ["XOL"] = "X"
+            ["XOL"] = "X",
+            ["QuotaShare"] = "QS",
+            ["Surplus"] = "S"
         };
 }

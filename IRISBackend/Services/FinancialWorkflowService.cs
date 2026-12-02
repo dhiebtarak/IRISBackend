@@ -558,6 +558,7 @@ public sealed partial class FinancialWorkflowService : IFinancialWorkflowService
         var user = CurrentUser(); if (user is null) return Unauthorized<RemittanceResponseDto>();
         var item = await _db.RemittanceRefs.Include(x => x.IdCounterpartyNavigation).Include(x => x.IdCurrencyNavigation).FirstOrDefaultAsync(x => x.RemittanceRef1 == remittanceRef, cancellationToken);
         if (item is null) return NotFound<RemittanceResponseDto>("Remittance was not found.");
+        if(item.ProportionalStatementId.HasValue&&!item.ProportionalValidated)return Failure<RemittanceResponseDto>("Validate the proportional closing draft before payment.",status:409);
         if (IsAvoirSource(item.SourceType)
             && !await _db.OutgoingClosingLines.AnyAsync(line => line.IsActive && line.RemittanceId == remittanceRef && line.Closing.IsActive, cancellationToken))
             return Failure<RemittanceResponseDto>("Avoir remittances must be netted with eligible Premium remittances for the same reinsurer and currency before confirmation.", status: StatusCodes.Status409Conflict);
@@ -615,6 +616,7 @@ public sealed partial class FinancialWorkflowService : IFinancialWorkflowService
             .Include(x => x.SourceInvoice).ThenInclude(x => x!.IdContractNavigation)
             .FirstOrDefaultAsync(x => x.RemittanceRef1 == remittanceRef, cancellationToken);
         if (item is null) return NotFound<RemittanceConfirmationResponseDto>("Remittance was not found.");
+        if(item.ProportionalStatementId.HasValue&&!item.ProportionalValidated)return Failure<RemittanceConfirmationResponseDto>("Validate the proportional closing draft before payment.",status:409);
 
         if (string.Equals(item.SourceType?.Trim(), "AVOIR", StringComparison.OrdinalIgnoreCase)
             && !await _db.OutgoingClosingLines.AnyAsync(line => line.IsActive && line.RemittanceId == remittanceRef && line.Closing.IsActive, cancellationToken))
@@ -744,10 +746,11 @@ public sealed partial class FinancialWorkflowService : IFinancialWorkflowService
             traceId, requestedIds, CurrentUser());
         var sourceTypes = await _db.RemittanceRefs.AsNoTracking()
             .Where(row => requestedIds.Contains(row.RemittanceRef1))
-            .Select(row => new { row.RemittanceRef1, row.SourceType })
+            .Select(row => new { row.RemittanceRef1, row.SourceType,row.ProportionalStatementId,row.ProportionalValidated })
             .ToListAsync(cancellationToken);
+        if(sourceTypes.Any(row=>row.ProportionalStatementId.HasValue&&!row.ProportionalValidated))return ServiceResult<RemittanceBatchConfirmationResponseDto>.Failure("Validate each proportional closing draft before payment.",statusCode:409);
         if (sourceTypes.Count == requestedIds.Length
-            && sourceTypes.All(row => string.Equals(row.SourceType?.Trim(), "Premium", StringComparison.OrdinalIgnoreCase)
+            && sourceTypes.All(row => IsProportionalSource(row.SourceType) || string.Equals(row.SourceType?.Trim(), "Premium", StringComparison.OrdinalIgnoreCase)
                 || IsAvoirSource(row.SourceType)))
         {
             return await ConfirmReinsurerRemittanceBatchAsync(requestedIds, traceId, cancellationToken);
@@ -1092,6 +1095,7 @@ public sealed partial class FinancialWorkflowService : IFinancialWorkflowService
         }
     }
 
+    private static bool IsProportionalSource(string? value)=>string.Equals(value?.Trim(),"ProportionalStatement",StringComparison.OrdinalIgnoreCase);
     private static bool IsAvoirSource(string? sourceType) =>
         string.Equals(sourceType?.Trim(), "AVOIR", StringComparison.OrdinalIgnoreCase)
         || string.Equals(sourceType?.Trim(), "Claim", StringComparison.OrdinalIgnoreCase);
@@ -1329,7 +1333,8 @@ public sealed partial class FinancialWorkflowService : IFinancialWorkflowService
             .Include(x => x.SourceInvoice).ThenInclude(x => x!.IdContractNavigation).ThenInclude(x => x.IdCounterpartyNavigation)
             .FirstOrDefaultAsync(x => x.RemittanceRef1 == remittanceRef, cancellationToken);
         if (remittance is null) return NotFound<StartDisbursementResponseDto>("Remittance was not found.");
-        if (IsAvoirSource(remittance.SourceType))
+        if(remittance.ProportionalStatementId.HasValue&&!remittance.ProportionalValidated)return Failure<StartDisbursementResponseDto>("Validate the proportional closing draft before payment.",status:409);
+        if (IsAvoirSource(remittance.SourceType)||(IsProportionalSource(remittance.SourceType)&&remittance.NetPayableAmount<0))
             return Failure<StartDisbursementResponseDto>("Claim and Avoir credits must be netted through a reinsurer closing before disbursement.", status: StatusCodes.Status409Conflict);
         var paymentInProgress = string.Equals(remittance.Status, "PaymentInProgress", StringComparison.OrdinalIgnoreCase);
         var closed = string.Equals(remittance.Status, "Closed", StringComparison.OrdinalIgnoreCase);

@@ -230,6 +230,13 @@ public sealed partial class DocumentAttachmentService : IDocumentAttachmentServi
         DocumentUploadRequestDto request,
         CancellationToken cancellationToken)
     {
+        var treatyMetadata = request.DocumentType is not null || request.ConfidentialityLevel is not null;
+        if (treatyMetadata)
+        {
+            var proportional = await _db.Contracts.AnyAsync(c => c.IdContract == contractId && c.ContractTreatyProp != null, cancellationToken);
+            if (!proportional || request.DocumentType is not ("Offer emails" or "Confirmation emails" or "Signed slip" or "Treaty statements") || request.ConfidentialityLevel is not ("Internal" or "Restricted" or "Confidential"))
+                return ServiceResult<DocumentAttachmentResponseDto>.Failure("Select a valid treaty document type and confidentiality level.", statusCode:400);
+        }
         StoredDocument? stored = null;
         try
         {
@@ -251,7 +258,7 @@ public sealed partial class DocumentAttachmentService : IDocumentAttachmentServi
             {
                 IdContract = contractId,
                 IdPanel = panelId,
-                DocumentType = panelId.HasValue ? PanelDocumentType : ContractDocumentType,
+                DocumentType = request.DocumentType ?? (panelId.HasValue ? PanelDocumentType : ContractDocumentType),
                 DocumentCategory = panelId.HasValue ? PlacementCategory : ContractCategory,
                 Title = stored.OriginalFileName,
                 Description = null,
@@ -261,7 +268,7 @@ public sealed partial class DocumentAttachmentService : IDocumentAttachmentServi
                 MimeType = stored.MimeType,
                 StorageProvider = LocalStorageProvider,
                 FilePath = stored.RelativePath,
-                ConfidentialityLevel = "Internal",
+                ConfidentialityLevel = request.ConfidentialityLevel ?? "Internal",
                 Status = ActiveStatus,
                 IsActive = true,
                 CreatedAt = DateTime.UtcNow,
@@ -452,6 +459,7 @@ public sealed partial class DocumentAttachmentService : IDocumentAttachmentServi
             MimeType = document.MimeType,
             FileSize = document.FileSize ?? 0,
             DocumentType = document.DocumentType,
+            ConfidentialityLevel = document.ConfidentialityLevel,
             CreatedAt = document.CreatedAt,
             CreatedByName = document.CreatedByNavigation?.UserName ?? document.CreatedBy,
             DownloadUrl = $"/api/documents/{document.IdDocument}/download"
