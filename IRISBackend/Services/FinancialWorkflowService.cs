@@ -1165,6 +1165,21 @@ public sealed partial class FinancialWorkflowService : IFinancialWorkflowService
                 CreatedAt = item.CreatedAt
             })
             .ToListAsync(cancellationToken);
+        var invoiceIds=notifications.Where(n=>n.EntityType=="INVOICE"&&n.EntityId.HasValue).Select(n=>n.EntityId!.Value).Distinct().ToArray();
+        var invoices=await _db.Invoices.AsNoTracking().Where(i=>invoiceIds.Contains(i.IdInvoice)).Select(i=>new{i.IdInvoice,i.IdContract,i.IdDisbursement}).ToDictionaryAsync(i=>i.IdInvoice,cancellationToken);
+        var statementIds=notifications.Where(n=>n.EntityType=="PROP_STATEMENT"&&n.EntityId.HasValue).Select(n=>n.EntityId!.Value).Distinct().ToArray();
+        var statements=await _db.Set<PropStatement>().AsNoTracking().Where(s=>statementIds.Contains(s.Id)).Select(s=>new{s.Id,s.Terms.IdContract}).ToDictionaryAsync(s=>s.Id,cancellationToken);
+        foreach(var item in notifications){if(item.EntityType=="CONTRACT")item.ContractId=item.EntityId;else if(item.EntityType=="INVOICE"&&item.EntityId.HasValue&&invoices.TryGetValue(item.EntityId.Value,out var invoice)){item.InvoiceId=invoice.IdInvoice;item.ContractId=invoice.IdContract;}else if(item.EntityType=="PROP_STATEMENT"&&item.EntityId.HasValue&&statements.TryGetValue(item.EntityId.Value,out var statement))item.ContractId=statement.IdContract;}
+        var contractIds=notifications.Where(n=>n.ContractId.HasValue).Select(n=>n.ContractId!.Value).Distinct().ToArray();
+        var contracts=await _db.Contracts.AsNoTracking().Where(c=>contractIds.Contains(c.IdContract)).Select(c=>new{c.IdContract,c.TypeOfBusiness,IsProportional=c.ContractTreatyProp!=null}).ToDictionaryAsync(c=>c.IdContract,cancellationToken);
+        foreach(var item in notifications.Where(n=>n.ContractId.HasValue)){
+            if(!contracts.TryGetValue(item.ContractId!.Value,out var contract))continue;
+            item.ContractType=contract.TypeOfBusiness;
+            var workspace=item.RecipientRole=="Front Officer"?"front-officer":"back-officer";
+            var route=contract.IsProportional?$"/workspace/reassurance/{workspace}/contracts/proportional/{contract.IdContract}":workspace=="front-officer"?$"/workspace/reassurance/{workspace}/contracts/new/overview?contractId={contract.IdContract}":$"/workspace/reassurance/{workspace}/contracts/{contract.IdContract}/overview";
+            if(item.InvoiceId.HasValue)route+=(route.Contains('?')?"&":"?")+"invoiceId="+item.InvoiceId.Value;
+            item.TargetRoute=route;
+        }
         foreach (var notification in notifications.Where(item =>
                      item.NotificationType == "ContractReadyForDebitNote" &&
                      item.EntityType == "CONTRACT" &&

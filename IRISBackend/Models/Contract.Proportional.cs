@@ -105,6 +105,7 @@ public sealed class PropDeficitUse
 public partial class RemittanceRef
 {
  public int? ProportionalStatementId {get;set;} public PropStatement? ProportionalStatement {get;set;}
+ public decimal? ProportionalBrokeragePct {get;set;}
  public decimal? ProportionalBrokerageAmount {get;set;} public decimal? ProportionalOtherDeductions {get;set;}
  public bool ProportionalValidated {get;set;}
 }

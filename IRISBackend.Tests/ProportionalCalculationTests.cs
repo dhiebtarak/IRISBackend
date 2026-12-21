@@ -4,7 +4,10 @@ public sealed class ProportionalCalculationTests
 {
  [Fact]public void QuotaShareUsesPercentagePoints(){var r=new PropContractRequest{Capacity=5000000,RetentionPct=25,CessionPct=75,Epi=2000000,StartingCommissionPct=30};var s=ProportionalCalculations.Summary(r,3);Assert.Equal(1250000m,s.RetentionAmount);Assert.Equal(3750000m,s.CessionAmount);Assert.Equal(1350000m,s.NetPremium);}
  [Fact]public void QuotaShareValidatesOneHundredAndAllowsIncompleteDraft(){var v=new PropContractRequestValidator();Assert.True(v.Validate(new PropContractRequest()).IsValid);var r=new PropContractRequest{SaveDraft=false,Capacity=5000000,RetentionPct=25,CessionPct=70};Assert.Contains(v.Validate(r).Errors,e=>e.ErrorMessage.Contains("100%"));}
- [Fact]public void SurplusOnlyAddsRetentionAndMaximumCession(){var r=new PropContractRequest{Kind="Surplus",CedentRetention=500000,MaximumCession=4500000,NumberOfSurplusLines=42,CoInsurancePct=50,LimitCapacity=999};Assert.Equal(5000000m,ProportionalCalculations.Summary(r,3).Capacity);}
+ [Theory][InlineData(0)][InlineData(50)][InlineData(100)]
+ public void SurplusMaximumCessionUsesRetentionTimesLinesIndependentlyOfCoinsurance(decimal coinsurance){var r=new PropContractRequest{Kind="Surplus",CedentRetention=500000,MaximumCession=null,NumberOfSurplusLines=9,CoInsurancePct=coinsurance,LimitCapacity=999};var result=ProportionalCalculations.Summary(r,3);Assert.Equal(4500000m,result.CessionAmount);Assert.Equal(5000000m,result.Capacity);}
+ [Fact]public void IncompleteSurplusDraftDoesNotInventMaximumCession(){Assert.Null(ProportionalCalculations.Summary(new(){Kind="Surplus",CedentRetention=500000},3).CessionAmount);Assert.Equal(0m,ProportionalCalculations.SurplusMaximumCession(new(){CedentRetention=0,NumberOfSurplusLines=9},3));}
+
  [Theory][InlineData(20,35,"MinimumLossRatioBoundary")][InlineData(80,15,"MaximumLossRatioBoundary")][InlineData(50,25,"Interpolation")]
  public void SlidingScaleBoundariesAndInterpolation(decimal ratio,decimal rate,string rule){var r=new SlidingScaleCommissionCalculator().Calculate(100000,ratio,15,35,20,80,3);Assert.Equal(rate,r.AppliedRatePct);Assert.Equal(1000*rate,r.Amount);Assert.Equal(rule,r.Rule);}
  [Fact]public void SlidingScaleRejectsInvalidRanges(){var c=new SlidingScaleCommissionCalculator();Assert.Throws<PropCalculationException>(()=>c.Calculate(100,20,30,10,10,10,2));}
@@ -49,4 +52,74 @@ public sealed class ProportionalCalculationTests
 
  [Fact]public void FutureDeficitsCannotBeAppliedToAnEarlierStatement()
  {var records=new[]{new PropDeficit{OriginPeriodEnd=new(2028,12,31),RemainingAmount=100,IsAt100Percent=true},new PropDeficit{OriginPeriodEnd=new(2026,12,31),RemainingAmount=50,IsAt100Percent=true}};var available=new DeficitCarryForwardService().Available(records,new(2027,12,31),true);Assert.Single(available);Assert.Equal(50,available[0].RemainingAmount);}
+
+ [Fact]public void PanelOverviewUsesFullTreatySignedShareAndEnteredBrokerage()
+ {var terms=new PropContractRequest{Capacity=5000000,RetentionPct=25,CessionPct=75,Epi=2000000,StartingCommissionPct=30,SignedSharePct=20,WrittenSharePct=25};var p=new ContractPanel{IdPanel=3,WrittenSharePct=25,SignedSharePct=20,BrokeragePct=5,OtherDeductionsPercentage=2};var result=ProportionalPanelOverviewCalculator.Calculate(terms,p,[new(){Id=5,Status="Submitted",IsAt100Percent=true,AmountAt100Percent=100000,AppliedShareBasis="Signed"}],3);Assert.Equal(1000000,result.Financials.Capacity);Assert.Equal(250000,result.Financials.RetentionAmount);Assert.Equal(750000,result.Financials.CessionAmount);Assert.Equal(400000,result.Epi);Assert.Equal(120000,result.Financials.StartingCommissionAmount);Assert.Equal(20000,result.Financials.BrokerageAmount);Assert.Equal(8000,result.OtherDeductions);Assert.Equal(252000,result.Financials.NetPremium);Assert.Equal(20000,result.Statements.Single().Amount);Assert.Equal(2000000,terms.Epi);}
+ [Fact]public void TreatyPanelRecalculationPreservesUserBrokerage()
+ {var p=new ContractPanel{WrittenSharePct=20,SignedSharePct=20,BrokeragePct=5,OtherDeductionsPercentage=2};var c=new Contract{GrossPremium=2000000,CedentCommission=30,SignedSharePctCedent=20,ContractTreatyProp=new(){Epi=2000000,Capacity=5000000,CommissionPct=30}};c.ContractPanels.Add(p);Assert.Empty(new PremiumCalculationService().RecalculatePanels(c,3));Assert.Equal(5,p.BrokeragePct);Assert.Equal(100000,p.BrokerageIrisAmount);Assert.Equal(1260000,p.NetPremium);p.BrokeragePct=null;Assert.Contains(new PremiumCalculationService().RecalculatePanels(c,3),e=>e.Contains("brokerage percentage"));Assert.Null(p.BrokeragePct);}
+
+ [Fact]public void SurplusManualCessionIsPreservedWithoutLines(){var r=new PropContractRequest{Kind="Surplus",CedentRetention=500000,MaximumCession=7000000};var result=ProportionalCalculations.Summary(r,3);Assert.Equal(7000000m,result.CessionAmount);Assert.Equal(7500000m,result.Capacity);}
+ [Fact]public void ProportionalShareRowsConvertOnceAndTotalsDoNotApplyShareAgain()
+ {
+  var c=new Contract{SignedSharePctCedent=20,WrittenSharePctCedent=25,ContractTreatyProp=new(){ShareBasis="Written",PremiumBase="Premium"},IdCurrencyNavigation=new(){DecimalPlaces=3}};
+  var request=new PropStatementRequest{ApplyShareToEntries=true,Entries=new(){["Premium"]=10000,["LossPortfolioEntry"]=1000,["Tax"]=-100},ManualOverrides=["Tax"]};
+  var calculator=Statements();var first=calculator.Calculate(c,new(){Number=1},request);
+  Assert.Equal(2000m,first.Entries["Premium"]);Assert.Equal(200m,first.TotalDebit);Assert.Equal(1820m,first.Balance);Assert.Equal(first.Balance,first.ShareAmount);Assert.Equal("Signed",first.AppliedShareBasis);
+  var repeated=calculator.Calculate(c,new(){Number=1},request);Assert.Equal(first.Entries["Premium"],repeated.Entries["Premium"]);Assert.True(request.EntriesAreAtShare);
+  request.ApplyShareToEntries=false;var restored=calculator.Calculate(c,new(){Number=1},request);Assert.Equal(10000m,restored.Entries["Premium"]);Assert.Equal(9100m,restored.Balance);Assert.Equal(restored.Balance,restored.ShareAmount);
+ }
+ [Fact]public void ProportionalPremiumReleaseInterestUsesConfiguredStatementRates()
+ {
+  var prior=new PropStatement{Id=1,Number=1};
+  prior.Retentions.Add(new(){Id=1,Statement=prior,StatementId=1,Kind="Premium",IsAt100Percent=true,OriginalAmount=10000,RetainedOn=new(2025,1,1),DueStatementNumber=2,InterestPct=10,TaxPct=20});
+  prior.Retentions.Add(new(){Id=2,Statement=prior,StatementId=1,Kind="Claim",IsAt100Percent=true,OriginalAmount=5000,RetainedOn=new(2025,1,1),DueStatementNumber=2,InterestPct=90,TaxPct=90});
+  var c=new Contract{SignedSharePctCedent=20,ContractTreatyProp=new(){PremiumBase="Premium"},IdCurrencyNavigation=new(){DecimalPlaces=3}};c.ContractTreatyProp.Statements.Add(prior);c.ContractTreatyProp.Reserves.Add(new(){Kind="Premium",InterestPct=10,TaxPct=20});
+  var request=new PropStatementRequest{ApplyShareToEntries=false,ReceivingDate=new(2025,2,1),Entries=new(){["Premium"]=0}};
+  var result=Statements().Calculate(c,new(){Id=2,Number=2},request);
+  Assert.Equal(10000m,result.Entries["PremiumReserveReleased"]);Assert.Equal(1000m,result.InterestAmount);Assert.Equal(200m,result.TaxOnInterest);
+  request.Entries["InterestOnReserve"]=12;request.ManualOverrides.Add("InterestOnReserve");Assert.Equal(12m,Statements().Calculate(c,new(){Id=2,Number=2},request).Entries["InterestOnReserve"]);
+ }
+ [Fact]public void ProportionalRowConversionRequiresPositiveSignedShare(){Assert.Throws<PropCalculationException>(()=>StatementEntryShareConverter.Normalize(new(){SignedSharePctCedent=0},new(){ApplyShareToEntries=true},3));}
+
+ [Theory][InlineData("Retention")][InlineData("Cession")][InlineData("Lines")]
+ public void ProportionalSurplusSolvesAnyMissingAttribute(string missing)
+ {
+  var request=new PropContractRequest{Kind="Surplus",CedentRetention=missing=="Retention"?null:500000,MaximumCession=missing=="Cession"?null:4500000,NumberOfSurplusLines=missing=="Lines"?null:9};
+  var result=ProportionalCalculations.Summary(request,3);Assert.Equal(500000m,result.RetentionAmount);Assert.Equal(4500000m,result.CessionAmount);Assert.Equal(9,result.NumberOfSurplusLines);Assert.Equal(5000000m,result.Capacity);
+ }
+ [Fact]public void ProportionalSurplusInverseCalculationsRejectAmbiguityAndFractionalLines()
+ {
+  Assert.Throws<PropCalculationException>(()=>ProportionalCalculations.ResolveSurplus(new(){MaximumCession=100,NumberOfSurplusLines=0},3));
+  Assert.Throws<PropCalculationException>(()=>ProportionalCalculations.ResolveSurplus(new(){CedentRetention=0,MaximumCession=100},3));
+  Assert.Throws<PropCalculationException>(()=>ProportionalCalculations.ResolveSurplus(new(){CedentRetention=40,MaximumCession=100},3));
+  var partial=ProportionalCalculations.ResolveSurplus(new(){CedentRetention=500000},3);Assert.Null(partial.Cession);Assert.Null(partial.Lines);
+ }
+
+ [Fact]public void ProportionalLossPortfolioSidesAreGroupedCreditsFirst()
+ {
+  var items=StatementCalculationService.Items;Assert.Equal("Debit",items.Single(x=>x.Code=="LossPortfolioEntry").Side);Assert.Equal("Credit",items.Single(x=>x.Code=="LossPortfolioWithdrawal").Side);
+  var firstDebit=Array.FindIndex(items,x=>x.Side=="Debit");Assert.All(items.Take(firstDebit),x=>Assert.Equal("Credit",x.Side));Assert.All(items.Skip(firstDebit),x=>Assert.Equal("Debit",x.Side));
+  var totals=Statements().Totals(new Dictionary<string,decimal>{{"LossPortfolioEntry",100},{"LossPortfolioWithdrawal",40}},false,4,3);Assert.Equal(40m,totals.Credit);Assert.Equal(100m,totals.Debit);Assert.Equal(-60m,totals.Balance);
+ }
+ [Fact]public void ProportionalStatementInterestAndTaxDoNotRequireDates()
+ {
+  var c=new Contract{ContractTreatyProp=new(){PremiumBase="Premium"},SignedSharePctCedent=4,IdCurrencyNavigation=new(){DecimalPlaces=3}};c.ContractTreatyProp.Reserves.Add(new(){Kind="Premium",InterestPct=5,TaxPct=20});
+  var result=Statements().Calculate(c,new(){Number=1},new(){ApplyShareToEntries=false,Entries=new(){["PremiumReserveReleased"]=10000},ManualOverrides=["PremiumReserveReleased"]});
+  Assert.Equal(500m,result.Entries["InterestOnReserve"]);Assert.Equal(100m,result.Entries["Tax"]);
+ }
+ [Fact]public void FourWeeksUsesTheSameCalendarMonthDelayAsOneMonth()
+ {var dates=new StatementFrequencyCalculator();Assert.Equal(new DateOnly(2026,6,30),dates.AddDelay(new(2026,5,31),"Weeks",4));Assert.Equal(new DateOnly(2026,6,30),dates.AddDelay(new(2026,5,31),"Months",1));}
+
+ [Fact]public void ProportionalRevisionKeepsDeficitRecordsAndPreviewRestoresTheirBalances()
+ {
+  var c=new Contract{ContractTreatyProp=new()};var statement=new PropStatement{Id=9,Status="Submitted",Terms=c.ContractTreatyProp};c.ContractTreatyProp.Statements.Add(statement);
+  var deficit=new PropDeficit{Id=10,OriginStatementId=9,OriginalAmount=100,RemainingAmount=100,Status="Available"};c.ContractTreatyProp.Deficits.Add(deficit);
+  var rewind=new StatementRevisionService.Rewind(c,statement);Assert.Contains(deficit,c.ContractTreatyProp.Deficits);Assert.Equal("Revised",deficit.Status);Assert.Equal(100m,deficit.OriginalAmount);Assert.Equal(0m,deficit.RemainingAmount);rewind.Restore();Assert.Equal(100m,deficit.RemainingAmount);Assert.Equal("Available",deficit.Status);
+ }
+ [Fact]public void ProportionalFourPercentRowsAreMultipliedOnce()
+ {
+  var c=new Contract{ContractTreatyProp=new(){PremiumBase="Premium"},SignedSharePctCedent=4};var request=new PropStatementRequest{ApplyShareToEntries=true,Entries=new(){["Premium"]=100000}};
+  var result=Statements().Calculate(c,new(){Number=1},request);Assert.Equal(4000m,result.Entries["Premium"]);Assert.Equal(4000m,result.ShareAmount);
+  request.ApplyShareToEntries=false;var full=Statements().Calculate(c,new(){Number=1},request);Assert.Equal(100000m,full.Entries["Premium"]);Assert.Equal(100000m,full.ShareAmount);
+ }
 }

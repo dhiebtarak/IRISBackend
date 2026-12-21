@@ -2,7 +2,7 @@ using IRISBackend.DTOs;using IRISBackend.Models;
 namespace IRISBackend.Services;
 public sealed class StatementCalculationService(SlidingScaleCommissionCalculator sliding,ProfitCommissionCalculator profit,ReserveCalculationService reserves,DeficitCarryForwardService deficits)
 {
- public static readonly PropStatementItem[] Items=[new("Premium","Premium","Credit"),new("PremiumPortfolioEntry","Premium portfolio entry","Credit"),new("LossPortfolioEntry","Loss portfolio entry","Credit"),new("PremiumReserveReleased","Premium reserve released","Credit"),new("LossReserveReleased","Loss reserve released","Credit"),new("InterestOnReserve","Interest on reserve","Credit"),new("Commission","Commission","Debit"),new("OverridingCommission","Overriding commission","Debit"),new("Tax","Tax","Debit"),new("PaidLosses","Paid losses","Debit"),new("PremiumReserveRetained","Premium reserve retained","Debit"),new("LossReserveRetained","Loss reserve retained","Debit"),new("PremiumPortfolioWithdrawal","Premium portfolio withdrawal","Debit"),new("LossPortfolioWithdrawal","Loss portfolio withdrawal","Debit"),new("ProfitCommission","Profit commission","Debit")];
+ public static readonly PropStatementItem[] Items=[new("Premium","Premium","Credit"),new("PremiumPortfolioEntry","Premium portfolio entry","Credit"),new("PremiumReserveReleased","Premium reserve released","Credit"),new("LossReserveReleased","Loss reserve released","Credit"),new("InterestOnReserve","Interest on reserve","Credit"),new("LossPortfolioWithdrawal","Loss portfolio withdrawal","Credit"),new("LossPortfolioEntry","Loss portfolio entry","Debit"),new("Commission","Commission","Debit"),new("OverridingCommission","Overriding commission","Debit"),new("Tax","Tax","Debit"),new("PaidLosses","Paid losses","Debit"),new("PremiumReserveRetained","Premium reserve retained","Debit"),new("LossReserveRetained","Loss reserve retained","Debit"),new("PremiumPortfolioWithdrawal","Premium portfolio withdrawal","Debit"),new("ProfitCommission","Profit commission","Debit")];
  public (decimal Credit,decimal Debit,decimal Balance,decimal? Share) Totals(IReadOnlyDictionary<string,decimal> entries,bool at100,decimal? sharePct,int precision)
  {
   decimal credit=0,debit=0;foreach(var item in Items){var value=entries.GetValueOrDefault(item.Code);if((item.Side=="Credit"&&value>=0)||(item.Side=="Debit"&&value<0))credit+=Math.Abs(value);else debit+=Math.Abs(value);}credit=ProportionalCalculations.Round(credit,precision);debit=ProportionalCalculations.Round(debit,precision);var balance=credit-debit;return(credit,debit,balance,at100?ProportionalCalculations.Percent(balance,sharePct,precision):balance);
@@ -10,6 +10,9 @@ public sealed class StatementCalculationService(SlidingScaleCommissionCalculator
  public StatementCalculationResult Calculate(Contract c,PropStatement statement,PropStatementRequest input)
  {
   var t=c.ContractTreatyProp;var precision=Math.Clamp(c.IdCurrencyNavigation?.DecimalPlaces??2,0,4);var pending=new List<string>();
+  StatementEntryBreakdowns.Normalize(input,precision);
+  StatementEntryShareConverter.Normalize(c,input,precision);
+  StatementEntryBreakdowns.Normalize(input,precision);
   var amounts=Items.ToDictionary(i=>i.Code,i=>ProportionalCalculations.Round(input.Entries.GetValueOrDefault(i.Code)??0m,precision));
   var manual=input.ManualOverrides.ToHashSet(StringComparer.Ordinal);void Apply(string code,decimal value){if(!manual.Contains(code))amounts[code]=value;}
   var premiumBase=t.PremiumBase=="EarnedPremium"?input.EarnedPremium:amounts["Premium"];
@@ -35,11 +38,12 @@ public sealed class StatementCalculationService(SlidingScaleCommissionCalculator
   var reserveStatement=new PropStatement{Id=statement.Id,Number=statement.Number,PeriodStart=statement.PeriodStart,PeriodEnd=statement.PeriodEnd,IsAt100Percent=input.IsAt100Percent};
   var retained=t.Statements.SelectMany(s=>s.Retentions).Where(r=>reserves.IsDue(r,reserveStatement)).ToArray();
   Apply("PremiumReserveReleased",retained.Where(r=>r.Kind=="Premium").Sum(reserves.Remaining));Apply("LossReserveReleased",retained.Where(r=>r.Kind=="Claim").Sum(reserves.Remaining));
-  decimal interest=0,tax=0;var exact=true;
-  foreach(var kind in new[]{"Premium","Claim"})
-  {var requested=Math.Max(0,amounts[kind=="Premium"?"PremiumReserveReleased":"LossReserveReleased"]);foreach(var row in retained.Where(r=>r.Kind==kind).OrderBy(r=>r.Statement.Number))
-   {var release=Math.Min(requested,reserves.Remaining(row));if(release<=0)continue;var result=reserves.Interest(release,row.InterestPct,row.TaxPct,row.RetainedOn,input.ReserveEventDate,precision);if(result.HasValue){interest+=result.Value.Interest;tax+=result.Value.Tax;}else exact=false;requested-=release;}}
-  if(exact){Apply("InterestOnReserve",interest);/* Tax is a manual treaty item; add reserve tax only when it is not overridden. */Apply("Tax",tax);}else pending.Add("Reserve interest needs exact event dates; enter a manual interest/tax override when unavailable.");
+  var premiumConfig=t.Reserves.SingleOrDefault(r=>r.Kind=="Premium");
+  var releasedPremium=amounts["PremiumReserveReleased"];
+  var reserveInterest=reserves.StatementInterest(releasedPremium,premiumConfig?.InterestPct,premiumConfig?.TaxPct,precision);
+  var exact=reserveInterest.HasValue;var interest=reserveInterest?.Interest??0m;var tax=reserveInterest?.Tax??0m;
+  if(exact){Apply("InterestOnReserve",interest);Apply("Tax",tax);}
+  else if(releasedPremium!=0)pending.Add("Configure premium reserve interest and tax rates, or enter manual interest and tax amounts.");
   ProfitBreakdown? pc=null;var pcLossRatio=lossRatio;
   if(t.PcApplicable)
   {
@@ -48,7 +52,7 @@ public sealed class StatementCalculationService(SlidingScaleCommissionCalculator
    if(atBoundary&&input.EarnedPremium.HasValue&&input.IncurredLosses.HasValue&&premiumBase.HasValue&&lossRatio.HasValue&&t.PcPct.HasValue&&t.PcLossRatioMax.HasValue)
    {
     var periodStart=c.InceptionDate.Value.AddMonths(Math.Max(0,((elapsed-1)/periodMonths)*periodMonths));
-    var prior=t.Statements.Where(s=>s.Id!=statement.Id&&s.PeriodStart>=periodStart&&s.PeriodEnd<statement.PeriodEnd).ToArray();
+    var prior=t.Statements.Where(s=>s.Id!=statement.Id&&s.PeriodStart>=periodStart&&(s.PeriodEnd<statement.PeriodEnd||s.PeriodEnd==statement.PeriodEnd&&s.Number<statement.Number)).ToArray();
     if(prior.Any(s=>s.Status is not "Submitted" and not "Closed"))pending.Add("Profit commission requires every preceding statement in its calculation period to be submitted.");
     else
     {
@@ -67,8 +71,8 @@ public sealed class StatementCalculationService(SlidingScaleCommissionCalculator
    if(pcLossRatio.HasValue&&t.PcLossRatioMax.HasValue&&pcLossRatio>t.PcLossRatioMax&&amounts["ProfitCommission"]!=0)throw new PropCalculationException("No profit commission applies above the configured maximum loss ratio.");
   }
   if(amounts["ProfitCommission"]<0)throw new PropCalculationException("Profit commission cannot be negative.");
-  var basisName=t.ShareBasis is "Written"?"Written":"Signed";var share=basisName=="Written"?c.WrittenSharePctCedent:c.SignedSharePctCedent;
-  var totals=Totals(amounts,input.IsAt100Percent,share,precision);
-  return new(amounts,totals.Credit,totals.Debit,totals.Balance,totals.Share,basisName,share,input.IsAt100Percent,commission,pc,reserveResults,exact?interest:null,exact?tax:null,pending);
+  var basisName=input.ApplyShareToEntries.HasValue?"Signed":t.ShareBasis is "Written"?"Written":"Signed";var share=basisName=="Written"?c.WrittenSharePctCedent:c.SignedSharePctCedent;
+  var totals=Totals(amounts,input.ApplyShareToEntries.HasValue?false:input.IsAt100Percent,share,precision);
+  return new(amounts,totals.Credit,totals.Debit,totals.Balance,totals.Share,basisName,share,input.IsAt100Percent,commission,pc,reserveResults,exact?interest:null,exact?tax:null,pending,input.ApplyShareToEntries,input.EntriesAreAtShare,input);
  }
 }

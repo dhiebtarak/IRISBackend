@@ -535,6 +535,8 @@ namespace IRISBackend.Tests
 
         private sealed class FakeCoverageSelectionService : ICoverageSelectionService
         {
+            public Task<ServiceResult<CoverageSelectionPlan>> ValidateTreatyAsync(CoverageSelectionRequestDto? request,CancellationToken cancellationToken=default)=>ValidateAsync(request,cancellationToken);
+
             public List<int> CreatedContractIds { get; } = [];
 
             public List<string> CreatedByUserIds { get; } = [];

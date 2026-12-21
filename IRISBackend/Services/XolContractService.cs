@@ -53,7 +53,7 @@ public sealed class XolContractService(IContractRepository repository, IReferenc
         CoverageSelectionPlan? plan = null;
         if (request.CoverageSelection is not null)
         {
-            var selection = await coverage.ValidateAsync(request.CoverageSelection, ct);
+            var selection = await coverage.ValidateTreatyAsync(request.CoverageSelection, ct);
             if (!selection.Succeeded) return Fail<XolContractResponse>(selection.Error!.Message, selection.StatusCode, selection.Error.Errors);
             plan = selection.Value;
         }
@@ -202,6 +202,6 @@ public sealed class XolContractService(IContractRepository repository, IReferenc
             CoverageSelection = main.Length == 0 ? null : new() { PrimaryMainCoverId = main[0].IdCoverageItem, CoverageIds = main.Select(s => s.IdCoverageItem).ToArray(), SectionIds = c.ContractCoverageSelections.Where(s => s.IdCoverageItemNavigation.CoverageLevel == "SECTION").Select(s => s.IdCoverageItem).ToArray(), ExtensionIds = c.ContractCoverageSelections.Where(s => s.IdCoverageItemNavigation.CoverageLevel == "EXTENSION").Select(s => s.IdCoverageItem).ToArray() }
         };
         return new(c.IdContract, c.Umr, c.Status, c.IdCounterpartyNavigation?.Name, c.IdCurrencyNavigation?.CurrencyCode, precision, Access(c, user, true) == 200, details,
-            c.ContractCoverageSelections.Select(s => mapper.Map<XolCoverageDto>(s.IdCoverageItemNavigation)).ToArray(), layers, c.ContractPanels.Select(p => new XolPanelDto(p.IdPanel, p.IdCounterpartyNavigation.Name, p.Status, p.WrittenSharePct, p.SignedSharePct)).ToArray());
+            c.ContractCoverageSelections.Where(s=>CoverageConstants.IsMainCoverLevel(s.IdCoverageItemNavigation.CoverageLevel)).Select(s => mapper.Map<XolCoverageDto>(s.IdCoverageItemNavigation)).ToArray(), layers, c.ContractPanels.Select(p => new XolPanelDto(p.IdPanel, p.IdCounterpartyNavigation.Name, p.Status, p.WrittenSharePct, p.SignedSharePct)).ToArray());
     }
 }

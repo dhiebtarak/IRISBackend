@@ -4,6 +4,13 @@ public sealed class ReserveCalculationService
 {
  public decimal Retain(decimal amount,decimal ratePct,int precision)
  {if(ratePct is <0 or >100)throw new PropCalculationException("Reserve percentage must be between 0 and 100.");return ProportionalCalculations.Round(amount*ratePct/100m,precision);}
+ public (decimal Interest,decimal Tax)? StatementInterest(decimal released,decimal? rate,decimal? taxRate,int precision)
+ {
+  if(released==0)return(0m,0m);
+  if(!rate.HasValue)return null;
+  var interest=ProportionalCalculations.Round(released*rate.Value/100m,precision);
+  return(interest,ProportionalCalculations.Round(interest*(taxRate??0m)/100m,precision));
+ }
  public decimal Remaining(PropRetainedReserve r)=>r.OriginalAmount-r.ReleasedAmount;
  public bool IsDue(PropRetainedReserve r,PropStatement current)=>r.StatementId!=current.Id&&r.IsAt100Percent==current.IsAt100Percent&&Remaining(r)>0&&((r.DueStatementNumber.HasValue&&current.Number>=r.DueStatementNumber)||(r.DuePeriodStart.HasValue&&current.PeriodStart>=r.DuePeriodStart));
  public (decimal Interest,decimal Tax)? Interest(decimal reserve,decimal? annualRate,decimal? taxRate,DateOnly? start,DateOnly? end,int precision)

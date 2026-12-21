@@ -317,6 +317,7 @@ builder.Services.AddScoped<IXolContractService, XolContractService>();
 builder.Services.AddScoped<ProportionalRepository>();
 builder.Services.AddScoped<ProportionalContractService>();
 builder.Services.AddHostedService<ProportionalClosingReminderService>();
+builder.Services.AddHostedService<ProportionalStatementDueNotificationService>();
 builder.Services.AddScoped<StatementFrequencyCalculator>();
 builder.Services.AddScoped<StatementCalculationService>();
 builder.Services.AddScoped<SlidingScaleCommissionCalculator>();
