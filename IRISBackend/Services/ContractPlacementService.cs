@@ -318,8 +318,10 @@ namespace IRISBackend.Services
         private async Task NotifyBackOfficerContractReadyForDebitNoteAsync(Contract contract, string createdBy, CancellationToken cancellationToken)
         {
             if (_db is null) return;
+            var xol=contract.TypeOfBusiness=="XOL";
+            var notificationType=xol?"XolContractBound":"ContractReadyForDebitNote";
             var exists = await _db.Notifications.AnyAsync(item =>
-                item.NotificationType == "ContractReadyForDebitNote" &&
+                item.NotificationType == notificationType &&
                 item.EntityType == "CONTRACT" &&
                 item.EntityId == contract.IdContract, cancellationToken);
             if (exists) return;
@@ -333,12 +335,12 @@ namespace IRISBackend.Services
                 {
                     RecipientUserId = recipient,
                     RecipientRole = "Back Officer",
-                    NotificationType = "ContractReadyForDebitNote",
-                    Title = "Contract ready for debit note",
-                    Message = $"Contract {contract.Umr} - {contract.Name} is bound and ready for its debit note.",
+                    NotificationType = notificationType,
+                    Title = xol?"XOL contract bound":"Contract ready for debit note",
+                    Message = xol?$"XOL contract {contract.Umr} - {contract.Name} is bound.":$"Contract {contract.Umr} - {contract.Name} is bound and ready for its debit note.",
                     EntityType = "CONTRACT",
                     EntityId = contract.IdContract,
-                    TargetRoute = $"/back-office/contracts/{contract.IdContract}/overview",
+                    TargetRoute = xol?$"/workspace/reassurance/back-officer/contracts/xol/{contract.IdContract}":$"/back-office/contracts/{contract.IdContract}/overview",
                     IsRead = false,
                     CreatedAt = DateTime.UtcNow,
                     CreatedBy = createdBy
@@ -424,6 +426,12 @@ namespace IRISBackend.Services
             if (request.SignedSharePct.HasValue && request.SignedSharePct.Value > availableShare)
             {
                 errors.Add($"signedSharePct cannot exceed the available contract share of {availableShare}.");
+            }
+
+            if(contract.TypeOfBusiness=="XOL")
+            {
+                if(!(request.BrokerageIrisPct??request.BrokeragePct).HasValue)errors.Add("Enter brokerage explicitly for this XOL reinsurer.");
+                if(request.OtherDeductions is not (null or 0m)||request.OtherDeductionsPercentage is not (null or 0m))errors.Add("XOL layers do not support other deductions.");
             }
 
             var candidate = new ContractPanel

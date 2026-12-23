@@ -8,6 +8,8 @@ namespace IRISBackend.Services
             CoverageSelectionRequestDto? request,
             CancellationToken cancellationToken = default);
 
+        Task<ServiceResult<CoverageSelectionPlan>> ValidateTreatyAsync(CoverageSelectionRequestDto? request, CancellationToken cancellationToken = default) => ValidateAsync(request, cancellationToken);
+
         Task CreateSelectionsAsync(
             int contractId,
             CoverageSelectionPlan plan,

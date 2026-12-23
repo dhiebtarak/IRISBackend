@@ -21,7 +21,7 @@ public sealed partial class OutgoingRemittanceIntegrationTests
     {
         var repository = new ContractRepository(_db, NullLogger<ContractRepository>.Instance);
         var map = new MapperConfiguration(cfg => cfg.AddProfile<IRISBackend.Mappings.XolMappingProfile>(), NullLoggerFactory.Instance).CreateMapper();
-        return new(repository, new ReferenceDataRepository(_db), new CoverageSelectionService(new CoverageRepository(_db)), new ContractUmrGenerator(repository), new XolUser(position, id), new RequestAccessor { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new System.Security.Claims.Claim(ClaimTypes.NameIdentifier, id)], "test")) } }, new XolContractRequestValidator(), map);
+        return new(repository, new ReferenceDataRepository(_db), new CoverageSelectionService(new CoverageRepository(_db)), new ContractUmrGenerator(repository), new XolUser(position, id), new RequestAccessor { HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity([new System.Security.Claims.Claim(ClaimTypes.NameIdentifier, id)], "test")) } }, new XolContractRequestValidator(), map, db:_db);
     }
     private async Task<XolContractRequest> XolRequest()
     {
@@ -33,8 +33,8 @@ public sealed partial class OutgoingRemittanceIntegrationTests
     public async Task XolCreatesDraftAndLayersWithBackendCalculationsAndSharedReferences()
     {
         var service = Xol(); var draft = await service.SaveAsync(null, new(), default); Assert.True(draft.Succeeded, draft.Error?.Message); Assert.Null(draft.Value!.Umr); Assert.Equal("Draft", draft.Value.Status);
-        var request = await XolRequest(); var created = await service.SaveAsync(null, request, default); Assert.True(created.Succeeded, created.Error?.Message + string.Join(";", created.Error?.Errors ?? []));
-        var result = created.Value!; Assert.Null(result.Details.XolType); Assert.StartsWith("IT26-X-TEST-", result.Umr); Assert.Equal("Draft", result.Status); var layer = Assert.Single(result.Layers);
+        var request = await XolRequest(); request.TreatyYear = null; var created = await service.SaveAsync(null, request, default); Assert.True(created.Succeeded, created.Error?.Message + string.Join(";", created.Error?.Errors ?? []));
+        var result = created.Value!; Assert.Null(result.Details.TreatyYear); Assert.Null(result.Details.XolType); Assert.StartsWith("IT26-X-TEST-", result.Umr); Assert.Equal("Draft", result.Status); var layer = Assert.Single(result.Layers);
         Assert.Equal(5000000m, layer.Capacity); Assert.Equal(2.63m, layer.RolPct); Assert.Equal("Signed", result.Details.ParticipationShareBasis); Assert.Equal(100000m, layer.OurShareAmount); Assert.Equal(80000m, layer.DueToUsCover); Assert.Equal(20000m, layer.DueToUsRetention); Assert.Equal(640m, layer.Installments[0].DueToUsAmount); Assert.Single(layer.Installments);
         request = result.Details; request.ParticipationShareBasis = "Written"; var updated = await service.SaveAsync(result.ContractId, request, default); Assert.True(updated.Succeeded, updated.Error?.Message); Assert.Equal("Signed", updated.Value!.Details.ParticipationShareBasis); Assert.Equal(100000m, updated.Value.Layers[0].OurShareAmount);
         var stale = await service.SaveAsync(result.ContractId, request, default); Assert.Equal(409, stale.StatusCode);
@@ -77,8 +77,7 @@ public sealed partial class OutgoingRemittanceIntegrationTests
     [Fact]
     public async Task XolDeploymentIsRepeatableAndPreservesExistingFinancialData()
     {
-        var root = new DirectoryInfo(AppContext.BaseDirectory); while (root is not null && !Directory.Exists(Path.Combine(root.FullName, "IRISBackend", "Deployment"))) root = root.Parent;
-        var sql = await File.ReadAllTextAsync(Path.Combine(root!.FullName, "IRISBackend", "Deployment", "20261124_xol_phase1.sql"));
+        var sql = await File.ReadAllTextAsync(XolSqlFile("../IRISBackend/Deployment/20261124_xol_phase1.sql"));
         // Exercise the legacy integer rate upgrade without touching a business database.
         await _db.Database.ExecuteSqlRawAsync("ALTER TABLE dbo.CONTRACT_TREATY_NONPROP ALTER COLUMN Adjustable_premium_rate_pct int NULL;");
         var before = await _db.Invoices.Select(i => new { i.IdInvoice, i.GrossPremium, i.InvoiceNumber }).ToListAsync();

@@ -17,6 +17,7 @@ public sealed class XolLayerRequestValidator : AbstractValidator<XolLayerRequest
         RuleFor(x => x.AdjustablePremiumRatePct).InclusiveBetween(0, 100).Must(p => !p.HasValue || decimal.Round(p.Value, 8) == p.Value);
         RuleFor(x => x).Must(x => new[] { x.Cover, x.Retention, x.Epi, x.Mdp, x.AnnualTreatyCapacity, x.CashLoss }.All(v => !v.HasValue || decimal.Round(v.Value, 4) == v.Value)).WithMessage("Money amounts support at most four decimal places.");
         RuleFor(x => x).Must(x => !XolCalculations.Rol(x.AdjustablePremiumRatePct, x.Epi, x.Cover).HasValue || XolCalculations.Rol(x.AdjustablePremiumRatePct, x.Epi, x.Cover) <= 99999999999m).WithMessage("Calculated ROL exceeds the supported range.");
+        RuleFor(x => x.Capacity).GreaterThanOrEqualTo(0).LessThanOrEqualTo(99999999999999m).Must(v => !v.HasValue || decimal.Round(v.Value,4)==v);
         RuleFor(x => x.Loading).MaximumLength(100);
         RuleFor(x => x.NumberOfInstallments).InclusiveBetween(0, 120);
         RuleFor(x => x.NumberOfReinstatements).InclusiveBetween(0, 100);
@@ -43,7 +44,7 @@ public sealed class XolContractRequestValidator : AbstractValidator<XolContractR
         When(x => !x.SaveDraft, () =>
         {
             RuleFor(x => x.Name).NotEmpty(); RuleFor(x => x.CounterpartyId).NotNull(); RuleFor(x => x.CurrencyId).NotNull();
-            RuleFor(x => x.InceptionDate).NotNull(); RuleFor(x => x.ExpiryDate).NotNull(); RuleFor(x => x.LossBasis).NotEmpty(); RuleFor(x => x.TreatyYear).NotNull();
+            RuleFor(x => x.InceptionDate).NotNull(); RuleFor(x => x.ExpiryDate).NotNull(); RuleFor(x => x.LossBasis).NotEmpty();
             RuleFor(x => x.CoverageSelection).NotNull(); RuleFor(x => x.Layers).NotEmpty();
         });
     }

@@ -7,9 +7,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Data.SqlClient;
 namespace IRISBackend.Services;
 
-public sealed class XolContractService(IContractRepository repository, IReferenceDataRepository references,
+public sealed partial class XolContractService(IContractRepository repository, IReferenceDataRepository references,
     ICoverageSelectionService coverage, IContractUmrGenerator umr, IUserService users, IHttpContextAccessor http,
-    IValidator<XolContractRequest> validator, IMapper mapper, IConfiguration? configuration = null) : IXolContractService
+    IValidator<XolContractRequest> validator, IMapper mapper, IConfiguration? configuration = null, IRISBackendContext? db = null) : IXolContractService
 {
     private static ServiceResult<T> Fail<T>(string message, int status = 400, IEnumerable<string>? errors = null) => ServiceResult<T>.Failure(message, errors, status);
     private async Task<ServiceResult<UserProfileResponseDto>> Reader(bool edit)
@@ -45,15 +45,18 @@ public sealed class XolContractService(IContractRepository repository, IReferenc
             if (!string.IsNullOrWhiteSpace(value) && choices.Length > 0 && !choices.Contains(value.Trim(), StringComparer.OrdinalIgnoreCase))
                 return Fail<XolContractResponse>("Select a configured " + (path == "Xol:Types" ? "XOL type." : "loss basis."));
         }
+        var currency = request.CurrencyId.HasValue ? await references.GetActiveCurrencyByIdAsync(request.CurrencyId.Value, ct) : null;
+        if (request.Layers is null) return Fail<XolContractResponse>("Layers are required.");
+        try { foreach (var layer in request.Layers) if (layer is not null) XolLayerNormalizer.Normalize(layer, currency?.DecimalPlaces ?? 2); }
+        catch (ArgumentException e) { return Fail<XolContractResponse>(e.Message); }
         var valid = await validator.ValidateAsync(request, ct);
         if (!valid.IsValid) return Fail<XolContractResponse>("Contract validation failed.", 400, valid.Errors.Select(x => x.PropertyName + ": " + x.ErrorMessage));
         if (request.CounterpartyId.HasValue && await references.GetActiveCedentByIdAsync(request.CounterpartyId.Value, ct) is null) return Fail<XolContractResponse>("CounterpartyId: Select an active cedent.");
-        var currency = request.CurrencyId.HasValue ? await references.GetActiveCurrencyByIdAsync(request.CurrencyId.Value, ct) : null;
         if (request.CurrencyId.HasValue && currency is null) return Fail<XolContractResponse>("CurrencyId: Select an active currency.");
         CoverageSelectionPlan? plan = null;
         if (request.CoverageSelection is not null)
         {
-            var selection = await coverage.ValidateAsync(request.CoverageSelection, ct);
+            var selection = await coverage.ValidateTreatyAsync(request.CoverageSelection, ct);
             if (!selection.Succeeded) return Fail<XolContractResponse>(selection.Error!.Message, selection.StatusCode, selection.Error.Errors);
             plan = selection.Value;
         }
@@ -75,6 +78,23 @@ public sealed class XolContractService(IContractRepository repository, IReferenc
             else if (request.Layers.Any(l => l.Id != 0)) return Fail<XolContractResponse>("New contracts cannot reference existing layers.");
             if (request.Layers.Any(l => l.Id > 0 && !c.ContractTreatyNonprops.Any(e => e.IdContractNonprop == l.Id && e.IsActive))) return Fail<XolContractResponse>("Layer not found on this contract.", 404);
             if (request.Layers.Any(l => l.Id > 0 && c.ContractTreatyNonprops.Single(e => e.IdContractNonprop == l.Id).Version != l.Version)) return Fail<XolContractResponse>("A layer changed. Reload before saving.", 409);
+            // Existing persisted ordering is authoritative; newly appended layers retain request order.
+            request.Layers=request.Layers.OrderBy(input=>input.Id>0?c.ContractTreatyNonprops.Single(l=>l.IdContractNonprop==input.Id).LayerNumber??0:int.MaxValue).ToList();
+            try
+            {
+                for(var index=1;index<request.Layers.Count;index++)
+                {
+                    var previous=request.Layers[index-1];var input=request.Layers[index];
+                    input.Retention=XolCalculations.Capacity(previous.Cover,previous.Retention);
+                    XolLayerNormalizer.Normalize(input,currency?.DecimalPlaces??2);
+                    var existing=input.Id>0?c.ContractTreatyNonprops.Single(l=>l.IdContractNonprop==input.Id):null;
+                    if(existing is not null&&existing.Installments.Any(row=>row.SettlementDate.HasValue)&&existing.Retention!=input.Retention)
+                        return Fail<XolContractResponse>("A layer sequence affecting settled installments cannot be changed.",409);
+                }
+            }
+            catch(ArgumentException error){return Fail<XolContractResponse>(error.Message);}
+            var chained=await validator.ValidateAsync(request,ct);
+            if(!chained.IsValid)return Fail<XolContractResponse>("Layer sequence validation failed.",400,chained.Errors.Select(error=>error.ErrorMessage));
             var now = DateTime.UtcNow; var userId = user.Value!.Id;
             c.Name = request.Name?.Trim(); c.IdCounterparty = request.CounterpartyId; c.IdCurrency = request.CurrencyId;
             c.InceptionDate = request.InceptionDate; c.ExpiryDate = request.ExpiryDate; c.ReceptionDate = request.ReceptionDate;
@@ -164,6 +184,7 @@ public sealed class XolContractService(IContractRepository repository, IReferenc
                 Version = l.Version,
                 Cover = l.LayerLimit,
                 Retention = l.Retention,
+                Capacity = l.Capacity,
                 AnnualTreatyCapacity = l.AnnualTreatyCapacity,
                 Epi = l.Epi,
                 Mdp = l.Mdp,
@@ -175,8 +196,13 @@ public sealed class XolContractService(IContractRepository repository, IReferenc
                 Installments = l.Installments.OrderBy(i => i.Sequence).Select(i => new XolInstallmentDto(i.Sequence, i.ExpectedSettlementDate, i.Amount, i.SettlementDate)).ToList(),
                 Reinstatements = l.Reinstatements.OrderBy(i => i.Sequence).Select(i => new XolReinstatementDto(i.Sequence, i.Condition)).ToList()
             };
-            return new XolLayerResponse(l.IdContractNonprop, l.Version, l.LayerNumber ?? 0, detail, XolCalculations.Capacity(l.LayerLimit, l.Retention), XolCalculations.Rol(l.AdjustablePremiumRatePct, l.Epi, l.LayerLimit), share, Due(l.Capacity), Due(l.LayerLimit), Due(l.Retention), Due(l.Epi), Due(l.Mdp), Due(l.CashLoss), detail.Installments.Select(i => new XolInstallmentResponse(i, XolCalculations.InstallmentStatus(i.ExpectedSettlementDate, i.SettlementDate, DateOnly.FromDateTime(DateTime.UtcNow)), Due(i.Amount))).ToArray());
+            return new XolLayerResponse(l.IdContractNonprop, l.Version, l.LayerNumber ?? 0, detail, XolCalculations.Capacity(l.LayerLimit, l.Retention), XolCalculations.Rol(l.AdjustablePremiumRatePct, l.Epi, l.LayerLimit), share, Due(l.Capacity), Due(l.LayerLimit), Due(l.Retention), Due(l.Epi), Due(l.Mdp), Due(l.CashLoss), detail.Installments.Select(i => new XolInstallmentResponse(i, XolCalculations.InstallmentStatus(i.ExpectedSettlementDate, i.SettlementDate, DateOnly.FromDateTime(DateTime.UtcNow)), Due(i.Amount))).ToArray(), Adjustments: l.Adjustments.OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id)
+                .Select(a => new XolAdjustmentDto(a.Id, a.LayerId, a.Epi, a.AchievedPremium, a.AdjustableRatePct, a.Mdp, a.Loading,
+                    a.GrossAdjustedPremium, a.AdditionalPremium, a.CurrencyCode, a.CurrencyDecimalPlaces, DateTime.SpecifyKind(a.CreatedAt, DateTimeKind.Utc))).ToArray());
         }).ToArray();
+        var current=Array.FindIndex(layers,l=>l.Id==t.ActiveLayerId);if(current<0)current=0;
+        var operational=c.Status=="Bound"&&(FrontOfficerAccessRules.IsBackOfficer(user)||FrontOfficerAccessRules.IsFrontOfficer(user)&&c.IdUser==user.Id);
+        layers=layers.Select((l,index)=>l with{Status=index<current?"Previously active":index==current?"In progress":"Awaiting activation",CanActivate=operational&&index==current+1}).ToArray();
         var main = c.ContractCoverageSelections.Where(s => CoverageConstants.IsMainCoverLevel(s.IdCoverageItemNavigation.CoverageLevel)).OrderByDescending(s => s.IsPrimary).ToArray();
         var details = new XolContractRequest
         {
@@ -199,9 +225,29 @@ public sealed class XolContractService(IContractRepository repository, IReferenc
             ParticipationShareBasis = "Signed",
             Memo = c.MemoText,
             Layers = layers.Select(l => l.Details).ToList(),
-            CoverageSelection = main.Length == 0 ? null : new() { PrimaryMainCoverId = main[0].IdCoverageItem, CoverageIds = main.Select(s => s.IdCoverageItem).ToArray(), SectionIds = c.ContractCoverageSelections.Where(s => s.IdCoverageItemNavigation.CoverageLevel == "SECTION").Select(s => s.IdCoverageItem).ToArray(), ExtensionIds = c.ContractCoverageSelections.Where(s => s.IdCoverageItemNavigation.CoverageLevel == "EXTENSION").Select(s => s.IdCoverageItem).ToArray() }
+            CoverageSelection = main.Length == 0 ? null : new() { PrimaryMainCoverId = main[0].IdCoverageItem, CoverageIds = main.Select(s => s.IdCoverageItem).ToArray(), SectionIds = [], ExtensionIds = [] }
         };
+        var panels=c.ContractPanels.Select(panel=>
+        {
+            decimal? PanelShare(decimal? amount)=>XolCalculations.Share(amount,panel.SignedSharePct,precision);
+            var panelLayers=layers.Select(layer=>
+            {
+                var mdp=PanelShare(layer.Details.Mdp);
+                var brokerage=XolCalculations.Share(mdp,panel.BrokeragePct,precision);
+                return new XolPanelLayerDto(layer.Id,layer.Number,layer.Status,mdp,brokerage,
+                    mdp.HasValue&&brokerage.HasValue?mdp.Value-brokerage.Value:null,
+                    PanelShare(layer.Details.Cover),PanelShare(layer.Details.Retention),PanelShare(layer.Capacity),
+                    PanelShare(layer.Details.Epi),PanelShare(layer.Details.CashLoss),PanelShare(layer.Details.AnnualTreatyCapacity));
+            }).ToArray();
+            return new XolPanelDto(panel.IdPanel,panel.IdCounterpartyNavigation.Name,panel.Status,panel.WrittenSharePct,panel.SignedSharePct,
+                panel.IdCounterparty,panel.BrokeragePct,panel.PremiumReference,panelLayers);
+        }).ToArray();
         return new(c.IdContract, c.Umr, c.Status, c.IdCounterpartyNavigation?.Name, c.IdCurrencyNavigation?.CurrencyCode, precision, Access(c, user, true) == 200, details,
-            c.ContractCoverageSelections.Select(s => mapper.Map<XolCoverageDto>(s.IdCoverageItemNavigation)).ToArray(), layers, c.ContractPanels.Select(p => new XolPanelDto(p.IdPanel, p.IdCounterpartyNavigation.Name, p.Status, p.WrittenSharePct, p.SignedSharePct)).ToArray());
+            c.ContractCoverageSelections.Where(s => CoverageConstants.IsMainCoverLevel(s.IdCoverageItemNavigation.CoverageLevel)).Select(s => mapper.Map<XolCoverageDto>(s.IdCoverageItemNavigation)).ToArray(), layers, panels,
+            FrontOfficerAccessRules.IsFrontOfficer(user) && c.IdUser==user.Id && c.SignedSharePctCedent is >0 && c.Status is "ReadyForPlacement" or "PlacementInProgress",
+            FrontOfficerAccessRules.IsFrontOfficer(user) && c.IdUser==user.Id && c.Status is not ("Cancelled" or "Expired"),
+            FrontOfficerAccessRules.IsFrontOfficer(user) && c.IdUser==user.Id && c.Status=="Draft" && !string.IsNullOrWhiteSpace(c.Umr),
+            FrontOfficerAccessRules.IsFrontOfficer(user) && c.IdUser==user.Id && c.Status=="PlacementInProgress" && c.ContractPanels.Any(p=>p.Status=="Confirmed"),
+            FrontOfficerAccessRules.IsBackOfficer(user), operational, FrontOfficerAccessRules.IsFrontOfficer(user)&&c.IdUser==user.Id&&c.Status is "ReadyForPlacement" or "PlacementInProgress");
     }
 }

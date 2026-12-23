@@ -9,6 +9,19 @@ public sealed partial class ContractsController
     [HttpPost("xol")]
     [Authorize(Policy = "Module:Contracts")]
     public async Task<IActionResult> CreateXol([FromBody] XolContractRequest request, [FromServices] IXolContractService service, CancellationToken ct) => FromServiceResult(await service.SaveAsync(null, request, ct));
+    [HttpPost("xol/{contractId:int}/ready")]
+    [Authorize(Policy = "Module:Contracts")]
+    public async Task<IActionResult> ReadyXol(int contractId, [FromBody] XolVersionRequest request, [FromServices] IXolContractService service, CancellationToken ct) => FromServiceResult(await service.ReadyAsync(contractId, request.Version, ct));
+    [HttpPost("xol/{contractId:int}/layers/{layerId:int}/activate")]
+    public async Task<IActionResult> ActivateXolLayer(int contractId,int layerId,[FromBody] XolVersionRequest request,[FromServices] IXolContractService service,CancellationToken ct)=>FromServiceResult(await service.ActivateLayerAsync(contractId,layerId,request.Version,ct));
+    [HttpPost("xol/{contractId:int}/layers/{layerId:int}/adjustments")]
+    public async Task<IActionResult> ApplyXolAdjustment(int contractId, int layerId, [FromBody] XolAdjustmentRequest request,
+        [FromServices] IXolContractService service, CancellationToken ct)
+        => FromServiceResult(await service.ApplyAdjustmentAsync(contractId, layerId, request, ct));
+    [HttpPut("xol/{contractId:int}/participation")]
+    [Authorize(Policy = "Module:Contracts")]
+    public async Task<IActionResult> UpdateXolParticipation(int contractId,[FromBody] XolParticipationRequest request,[FromServices] IXolContractService service,CancellationToken ct)
+        => FromServiceResult(await service.UpdateParticipationAsync(contractId,request,ct));
     [HttpGet("xol/{contractId:int}")]
     public async Task<IActionResult> GetXol(int contractId, [FromServices] IXolContractService service, CancellationToken ct) => FromServiceResult(await service.GetAsync(contractId, ct));
     [HttpPut("xol/{contractId:int}")]

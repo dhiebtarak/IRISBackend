@@ -13,9 +13,9 @@ namespace IRISBackend.Services
             _coverageRepository = coverageRepository;
         }
 
-        public async Task<ServiceResult<CoverageSelectionPlan>> ValidateAsync(
-            CoverageSelectionRequestDto? request,
-            CancellationToken cancellationToken = default)
+        public Task<ServiceResult<CoverageSelectionPlan>> ValidateAsync(CoverageSelectionRequestDto? request, CancellationToken cancellationToken = default) => ValidateCoreAsync(request, false, cancellationToken);
+        public Task<ServiceResult<CoverageSelectionPlan>> ValidateTreatyAsync(CoverageSelectionRequestDto? request, CancellationToken cancellationToken = default) => ValidateCoreAsync(request, true, cancellationToken);
+        private async Task<ServiceResult<CoverageSelectionPlan>> ValidateCoreAsync(CoverageSelectionRequestDto? request, bool treaty, CancellationToken cancellationToken)
         {
             if (request is null)
             {
@@ -31,8 +31,8 @@ namespace IRISBackend.Services
                 mainCoverIds = [primaryMainCoverId];
             }
 
-            var sectionIds = NormalizeIds(request.SectionIds);
-            var extensionIds = NormalizeIds(request.ExtensionIds);
+            var sectionIds = treaty ? Array.Empty<int>() : NormalizeIds(request.SectionIds);
+            var extensionIds = treaty ? Array.Empty<int>() : NormalizeIds(request.ExtensionIds);
             var allRequestedIds = mainCoverIds.Concat(sectionIds).Concat(extensionIds).Where(id => id > 0).Distinct().ToArray();
             var errors = new List<string>();
 
@@ -103,7 +103,7 @@ namespace IRISBackend.Services
 
             ValidateSections(mainCoverIds, sectionIds, relations, errors);
             ValidateExtensions(mainCoverIds, sectionIds, extensionIds, relations, errors);
-            ValidateMandatoryChildren(mainCoverIds, sectionIds, extensionIds, relations, errors);
+            if (!treaty) ValidateMandatoryChildren(mainCoverIds, sectionIds, extensionIds, relations, errors);
 
             if (errors.Count > 0)
             {

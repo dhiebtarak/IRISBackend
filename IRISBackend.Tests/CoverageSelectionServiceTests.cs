@@ -10,6 +10,19 @@ namespace IRISBackend.Tests
     public sealed class CoverageSelectionServiceTests
     {
         [Fact]
+        public async Task TreatyMainCoversIgnoreMandatoryChildrenWhileFacultativeKeepsItsRules()
+        {
+            var service = new CoverageSelectionService(new FakeCoverageRepository());
+            var request = new CoverageSelectionRequestDto { PrimaryMainCoverId = 1, CoverageIds = [1], SectionIds = [999], ExtensionIds = [999] };
+            var treaty = await service.ValidateTreatyAsync(request);
+            Assert.True(treaty.Succeeded, treaty.Error?.Message);
+            Assert.Empty(treaty.Value!.SectionIds); Assert.Empty(treaty.Value.ExtensionIds);
+            Assert.Equal("PD", treaty.Value.MainCoverCode);
+            var fac = await service.ValidateAsync(new() { PrimaryMainCoverId = 1, CoverageIds = [1] });
+            Assert.False(fac.Succeeded);
+        }
+
+        [Fact]
         public async Task ValidateAsync_WhenSelectionIsValid_NormalizesDuplicateIdsAndAllowsMissingSlips()
         {
             var repository = new FakeCoverageRepository();
