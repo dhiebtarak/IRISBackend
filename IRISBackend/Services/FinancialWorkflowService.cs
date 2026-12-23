@@ -558,6 +558,7 @@ public sealed partial class FinancialWorkflowService : IFinancialWorkflowService
         var user = CurrentUser(); if (user is null) return Unauthorized<RemittanceResponseDto>();
         var item = await _db.RemittanceRefs.Include(x => x.IdCounterpartyNavigation).Include(x => x.IdCurrencyNavigation).FirstOrDefaultAsync(x => x.RemittanceRef1 == remittanceRef, cancellationToken);
         if (item is null) return NotFound<RemittanceResponseDto>("Remittance was not found.");
+        if(item.ProportionalStatementId.HasValue&&!item.ProportionalValidated)return Failure<RemittanceResponseDto>("Validate the proportional closing draft before payment.",status:409);
         if (IsAvoirSource(item.SourceType)
             && !await _db.OutgoingClosingLines.AnyAsync(line => line.IsActive && line.RemittanceId == remittanceRef && line.Closing.IsActive, cancellationToken))
             return Failure<RemittanceResponseDto>("Avoir remittances must be netted with eligible Premium remittances for the same reinsurer and currency before confirmation.", status: StatusCodes.Status409Conflict);
@@ -615,6 +616,7 @@ public sealed partial class FinancialWorkflowService : IFinancialWorkflowService
             .Include(x => x.SourceInvoice).ThenInclude(x => x!.IdContractNavigation)
             .FirstOrDefaultAsync(x => x.RemittanceRef1 == remittanceRef, cancellationToken);
         if (item is null) return NotFound<RemittanceConfirmationResponseDto>("Remittance was not found.");
+        if(item.ProportionalStatementId.HasValue&&!item.ProportionalValidated)return Failure<RemittanceConfirmationResponseDto>("Validate the proportional closing draft before payment.",status:409);
 
         if (string.Equals(item.SourceType?.Trim(), "AVOIR", StringComparison.OrdinalIgnoreCase)
             && !await _db.OutgoingClosingLines.AnyAsync(line => line.IsActive && line.RemittanceId == remittanceRef && line.Closing.IsActive, cancellationToken))
@@ -744,10 +746,11 @@ public sealed partial class FinancialWorkflowService : IFinancialWorkflowService
             traceId, requestedIds, CurrentUser());
         var sourceTypes = await _db.RemittanceRefs.AsNoTracking()
             .Where(row => requestedIds.Contains(row.RemittanceRef1))
-            .Select(row => new { row.RemittanceRef1, row.SourceType })
+            .Select(row => new { row.RemittanceRef1, row.SourceType,row.ProportionalStatementId,row.ProportionalValidated })
             .ToListAsync(cancellationToken);
+        if(sourceTypes.Any(row=>row.ProportionalStatementId.HasValue&&!row.ProportionalValidated))return ServiceResult<RemittanceBatchConfirmationResponseDto>.Failure("Validate each proportional closing draft before payment.",statusCode:409);
         if (sourceTypes.Count == requestedIds.Length
-            && sourceTypes.All(row => string.Equals(row.SourceType?.Trim(), "Premium", StringComparison.OrdinalIgnoreCase)
+            && sourceTypes.All(row => IsProportionalSource(row.SourceType) || string.Equals(row.SourceType?.Trim(), "Premium", StringComparison.OrdinalIgnoreCase)
                 || IsAvoirSource(row.SourceType)))
         {
             return await ConfirmReinsurerRemittanceBatchAsync(requestedIds, traceId, cancellationToken);
@@ -996,10 +999,12 @@ public sealed partial class FinancialWorkflowService : IFinancialWorkflowService
             var currency = first.IdCurrencyNavigation;
             var reinsurer = first.IdCounterpartyNavigation;
             var account = accountSelection.Account!;
-            var signedPremiumTotal = lines.Where(line => !IsAvoirSource(line.SourceType))
-                .Sum(line => Math.Abs(line.NetPayableAmount!.Value));
-            var signedAvoirTotal = lines.Where(line => IsAvoirSource(line.SourceType))
-                .Sum(line => -Math.Abs(line.NetPayableAmount!.Value));
+            var precision = PanelRemittanceCalculator.Precision(currency.DecimalPlaces);
+            var signedAmounts = RoundClosingSignedAmounts(lines, precision);
+            var signedPremiumTotal = lines.Select((line, index) => (line, index)).Where(item => !IsAvoirSource(item.line.SourceType))
+                .Sum(item => signedAmounts[item.index]);
+            var signedAvoirTotal = lines.Select((line, index) => (line, index)).Where(item => IsAvoirSource(item.line.SourceType))
+                .Sum(item => signedAmounts[item.index]);
             var netPayable = signedPremiumTotal + signedAvoirTotal;
             if (netPayable <= 0m)
                 return Conflict("NET_AMOUNT_NOT_PAYABLE",
@@ -1023,12 +1028,10 @@ public sealed partial class FinancialWorkflowService : IFinancialWorkflowService
                 TotalAmount = netPayable,
                 Status = "AwaitingFinanceDisbursement"
             };
-            var precision = PanelRemittanceCalculator.Precision(currency.DecimalPlaces);
             closing.TotalInWords = AmountInWords(netPayable, currency.CurrencyCode, precision);
-            foreach (var line in lines)
+            foreach (var (line, index) in lines.Select((line, index) => (line, index)))
             {
-                var signedAmount = IsAvoirSource(line.SourceType)
-                    ? -Math.Abs(line.NetPayableAmount!.Value) : Math.Abs(line.NetPayableAmount!.Value);
+                var signedAmount = signedAmounts[index];
                 closing.Lines.Add(new OutgoingClosingLine { Remittance = line, PayableAmount = signedAmount });
                 line.Status = "AwaitingFinanceDisbursement";
                 line.ClosingIssuedDate = DateOnly.FromDateTime(now);
@@ -1092,6 +1095,7 @@ public sealed partial class FinancialWorkflowService : IFinancialWorkflowService
         }
     }
 
+    private static bool IsProportionalSource(string? value)=>string.Equals(value?.Trim(),"ProportionalStatement",StringComparison.OrdinalIgnoreCase);
     private static bool IsAvoirSource(string? sourceType) =>
         string.Equals(sourceType?.Trim(), "AVOIR", StringComparison.OrdinalIgnoreCase)
         || string.Equals(sourceType?.Trim(), "Claim", StringComparison.OrdinalIgnoreCase);
@@ -1161,6 +1165,21 @@ public sealed partial class FinancialWorkflowService : IFinancialWorkflowService
                 CreatedAt = item.CreatedAt
             })
             .ToListAsync(cancellationToken);
+        var invoiceIds=notifications.Where(n=>n.EntityType=="INVOICE"&&n.EntityId.HasValue).Select(n=>n.EntityId!.Value).Distinct().ToArray();
+        var invoices=await _db.Invoices.AsNoTracking().Where(i=>invoiceIds.Contains(i.IdInvoice)).Select(i=>new{i.IdInvoice,i.IdContract,i.IdDisbursement}).ToDictionaryAsync(i=>i.IdInvoice,cancellationToken);
+        var statementIds=notifications.Where(n=>n.EntityType=="PROP_STATEMENT"&&n.EntityId.HasValue).Select(n=>n.EntityId!.Value).Distinct().ToArray();
+        var statements=await _db.Set<PropStatement>().AsNoTracking().Where(s=>statementIds.Contains(s.Id)).Select(s=>new{s.Id,s.Terms.IdContract}).ToDictionaryAsync(s=>s.Id,cancellationToken);
+        foreach(var item in notifications){if(item.EntityType=="CONTRACT")item.ContractId=item.EntityId;else if(item.EntityType=="INVOICE"&&item.EntityId.HasValue&&invoices.TryGetValue(item.EntityId.Value,out var invoice)){item.InvoiceId=invoice.IdInvoice;item.ContractId=invoice.IdContract;}else if(item.EntityType=="PROP_STATEMENT"&&item.EntityId.HasValue&&statements.TryGetValue(item.EntityId.Value,out var statement))item.ContractId=statement.IdContract;}
+        var contractIds=notifications.Where(n=>n.ContractId.HasValue).Select(n=>n.ContractId!.Value).Distinct().ToArray();
+        var contracts=await _db.Contracts.AsNoTracking().Where(c=>contractIds.Contains(c.IdContract)).Select(c=>new{c.IdContract,c.TypeOfBusiness,IsProportional=c.ContractTreatyProp!=null}).ToDictionaryAsync(c=>c.IdContract,cancellationToken);
+        foreach(var item in notifications.Where(n=>n.ContractId.HasValue)){
+            if(!contracts.TryGetValue(item.ContractId!.Value,out var contract))continue;
+            item.ContractType=contract.TypeOfBusiness;
+            var workspace=item.RecipientRole=="Front Officer"?"front-officer":"back-officer";
+            var route=contract.IsProportional?$"/workspace/reassurance/{workspace}/contracts/proportional/{contract.IdContract}":workspace=="front-officer"?$"/workspace/reassurance/{workspace}/contracts/new/overview?contractId={contract.IdContract}":$"/workspace/reassurance/{workspace}/contracts/{contract.IdContract}/overview";
+            if(item.InvoiceId.HasValue)route+=(route.Contains('?')?"&":"?")+"invoiceId="+item.InvoiceId.Value;
+            item.TargetRoute=route;
+        }
         foreach (var notification in notifications.Where(item =>
                      item.NotificationType == "ContractReadyForDebitNote" &&
                      item.EntityType == "CONTRACT" &&
@@ -1329,7 +1348,8 @@ public sealed partial class FinancialWorkflowService : IFinancialWorkflowService
             .Include(x => x.SourceInvoice).ThenInclude(x => x!.IdContractNavigation).ThenInclude(x => x.IdCounterpartyNavigation)
             .FirstOrDefaultAsync(x => x.RemittanceRef1 == remittanceRef, cancellationToken);
         if (remittance is null) return NotFound<StartDisbursementResponseDto>("Remittance was not found.");
-        if (IsAvoirSource(remittance.SourceType))
+        if(remittance.ProportionalStatementId.HasValue&&!remittance.ProportionalValidated)return Failure<StartDisbursementResponseDto>("Validate the proportional closing draft before payment.",status:409);
+        if (IsAvoirSource(remittance.SourceType)||(IsProportionalSource(remittance.SourceType)&&remittance.NetPayableAmount<0))
             return Failure<StartDisbursementResponseDto>("Claim and Avoir credits must be netted through a reinsurer closing before disbursement.", status: StatusCodes.Status409Conflict);
         var paymentInProgress = string.Equals(remittance.Status, "PaymentInProgress", StringComparison.OrdinalIgnoreCase);
         var closed = string.Equals(remittance.Status, "Closed", StringComparison.OrdinalIgnoreCase);

@@ -1,5 +1,7 @@
 # Optima-rea deployment handoff
 
+For the session-expiration, frontend version detection and FCFA release, follow [the 2026-11-16 deployment guide](session-update-fcfa-20261116.md). It includes branch checks, verified backup, the reference-data SQL command, redeployment and manual checks. It does not run EF migrations on the imported schema.
+
 Target host: Windows 11 `DESKTOP-32FH4OL`, office IP `192.168.10.2`, with Docker Compose in WSL2 Ubuntu 24.04. Expected sibling checkouts:
 
 ```text
@@ -152,3 +154,8 @@ This HTTP setup is for a restricted office-network test only; JWTs are stored in
 Before deploying the claim-invoicing API/web images, follow [the complete claim invoicing deployment and validation report](../docs/claim-invoicing-20261119.md). The manual PowerShell helper [Deploy-ClaimInvoicing.ps1](Deploy-ClaimInvoicing.ps1) uses the existing WSL checkout and Compose db service. It quiesces api/web, backs up and verifies IRISBackend, applies the additive SQL with sqlcmd -b and verifies the new links/guards. It was not executed on this hosted machine by the implementation task.
 
 Required order: **verified backup ? approved SQL ? verify columns/FKs/indexes ? backend image ? frontend image ? /health/live ? /health/ready ? controlled end-to-end claim test**. Do not run EF migrations against the imported schema. Keep the backup for recovery; prefer retaining the additive schema when rolling application images back.
+
+
+## XOL foundation schema 24 November 2026
+
+Before deploying the matching XOL phase 1 API/web images, review [the XOL implementation and deployment report](../docs/xol-phase1-20261124.md) and apply [20261124_xol_phase1.sql](../IRISBackend/Deployment/20261124_xol_phase1.sql) to the explicitly verified target after a verified backup. It creates normalized terms/installments/reinstatements and extends the existing non-proportional layer table. No office/remote database was modified by the implementation. Do not run the imported EF migration chain. The participation basis remains unset pending Product Owner confirmation.

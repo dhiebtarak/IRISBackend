@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace IRISBackend.Controllers
 {
     [ApiController]
-    [Authorize(Policy = "Module:Contracts")]
+    [Authorize(Policy = ModuleAccessCatalog.ContractReadPolicy)]
     [Route("api/coverage-catalog")]
     public sealed class CoverageCatalogController : ApiControllerBase
     {
@@ -23,6 +23,7 @@ namespace IRISBackend.Controllers
         [HttpGet("main-covers")]
         [ProducesResponseType(typeof(IEnumerable<CoverageCatalogItemDto>), StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status401Unauthorized)]
+        [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status403Forbidden)]
         public async Task<IActionResult> GetMainCovers(CancellationToken cancellationToken)
         {
             var result = await _coverageCatalogService.GetMainCoversAsync(cancellationToken);
@@ -36,6 +37,7 @@ namespace IRISBackend.Controllers
         [ProducesResponseType(typeof(IEnumerable<CoverageCatalogItemDto>), StatusCodes.Status200OK)]
         [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status400BadRequest)]
         [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status401Unauthorized)]
+        [ProducesResponseType(typeof(ApiErrorResponseDto), StatusCodes.Status403Forbidden)]
         public async Task<IActionResult> GetChildren(
             int parentCoverageItemId,
             [FromQuery] string? level,

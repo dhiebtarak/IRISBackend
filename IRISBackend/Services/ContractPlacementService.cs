@@ -318,8 +318,10 @@ namespace IRISBackend.Services
         private async Task NotifyBackOfficerContractReadyForDebitNoteAsync(Contract contract, string createdBy, CancellationToken cancellationToken)
         {
             if (_db is null) return;
+            var proportional=contract.ContractTreatyProp is not null;
+            var notificationType=proportional?"ProportionalContractBound":"ContractReadyForDebitNote";
             var exists = await _db.Notifications.AnyAsync(item =>
-                item.NotificationType == "ContractReadyForDebitNote" &&
+                item.NotificationType == notificationType &&
                 item.EntityType == "CONTRACT" &&
                 item.EntityId == contract.IdContract, cancellationToken);
             if (exists) return;
@@ -333,12 +335,12 @@ namespace IRISBackend.Services
                 {
                     RecipientUserId = recipient,
                     RecipientRole = "Back Officer",
-                    NotificationType = "ContractReadyForDebitNote",
-                    Title = "Contract ready for debit note",
-                    Message = $"Contract {contract.Umr} - {contract.Name} is bound and ready for its debit note.",
+                    NotificationType = notificationType,
+                    Title = proportional?"Treaty ready for statements":"Contract ready for debit note",
+                    Message = proportional?$"Treaty {contract.Umr} - {contract.Name} is bound and ready for statements.":$"Contract {contract.Umr} - {contract.Name} is bound and ready for its debit note.",
                     EntityType = "CONTRACT",
                     EntityId = contract.IdContract,
-                    TargetRoute = $"/back-office/contracts/{contract.IdContract}/overview",
+                    TargetRoute = proportional?$"/workspace/reassurance/back-officer/contracts/proportional/{contract.IdContract}":$"/back-office/contracts/{contract.IdContract}/overview",
                     IsRead = false,
                     CreatedAt = DateTime.UtcNow,
                     CreatedBy = createdBy

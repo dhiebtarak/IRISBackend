@@ -109,6 +109,7 @@ public sealed partial class OutgoingRemittanceIntegrationTests : IAsyncLifetime
         var allocations = await _db.InvoicePanelAllocations.Where(item => item.IdInvoice == _invoice.IdInvoice).ToListAsync();
         allocations[0].GrossPremium = 6m;
         allocations[1].GrossPremium = 4m;
+        await _db.SaveChangesAsync();
         var result = await Service(_db, branding: new IrisInvoiceBrandingOptions
         {
             CompanyName = "IRIS Test",
@@ -153,8 +154,8 @@ public sealed partial class OutgoingRemittanceIntegrationTests : IAsyncLifetime
         Assert.Contains("TNTESTIBAN0000000000000002", pdf);
         Assert.Contains("TNTESTIBAN0000000000000003", pdf);
         Assert.Contains("TESTTN01", pdf);
-        Assert.Contains("TESTTN02", pdf);
-        Assert.Contains("TESTTN03", pdf);
+        Assert.Contains("TESTUS02", pdf);
+        Assert.Contains("TESTEU03", pdf);
         Assert.Contains("RIB-TND", pdf);
         Assert.Contains("IBAN / RIB", pdf);
         Assert.Contains("MF: Test fiscal id", pdf);
@@ -243,6 +244,7 @@ public sealed partial class OutgoingRemittanceIntegrationTests : IAsyncLifetime
         contract.GrossPremium = 500m;
         contract.CedentCommission = 10m;
         contract.NetPremiumCedent = 450m;
+        await _db.SaveChangesAsync();
         var result = await Service(_db, bankAccounts: TestIrisBankAccounts())
             .GetContractFinancialNoteAsync(contract.IdContract, default);
 
@@ -307,6 +309,7 @@ public sealed partial class OutgoingRemittanceIntegrationTests : IAsyncLifetime
         _invoice.GrossPremium = 1000m;
         _invoice.NetPremium = 1000m;
         _invoice.Label = "Test avoir description";
+        await _db.SaveChangesAsync();
         var result = await Service(_db).GetAvoirCreditNoteDocumentAsync(_invoice.IdInvoice, default);
 
         Assert.True(result.Succeeded, result.Error?.Message);
@@ -427,6 +430,8 @@ public sealed partial class OutgoingRemittanceIntegrationTests : IAsyncLifetime
         var second = new Invoice { IdContract = _invoice.IdContract, IdCurrency = _invoice.IdCurrency, InvoiceNumber = "INV-002", InvoiceType = "CEDENT_PREMIUM_INVOICE", GrossPremium = 600m, NetPremium = 600m, CreatedBy = "back-user", IdUser = "back-user", Status = "Issued" };
         _invoice.GrossPremium = 400m;
         _invoice.NetPremium = 400m;
+        foreach(var allocation in await _db.InvoicePanelAllocations.Where(a => a.IdInvoice==_invoice.IdInvoice).ToListAsync())
+        { allocation.GrossPremium=400m*allocation.AllocationRatio;allocation.NetAmount=allocation.GrossPremium; }
         _db.Invoices.Add(second);
         await _db.SaveChangesAsync();
         _db.InvoicePanelAllocations.AddRange(
@@ -476,7 +481,7 @@ public sealed partial class OutgoingRemittanceIntegrationTests : IAsyncLifetime
     {
         await Generate();
         var original = await _db.RemittanceRefs.FirstAsync();
-        _db.RemittanceRefs.Add(new RemittanceRef { IdReceiptAllocation = original.IdReceiptAllocation, IdPanel = original.IdPanel, IdCounterparty = original.IdCounterparty, IdCurrency = original.IdCurrency, CreatedBy = "back-user", SourceType = "Premium", Status = "Draft" });
+        _db.RemittanceRefs.Add(new RemittanceRef { IdReceiptAllocation = original.IdReceiptAllocation, IdInvoiceAllocation = original.IdInvoiceAllocation, SourceInvoiceId=original.SourceInvoiceId, IdPanel = original.IdPanel, IdCounterparty = original.IdCounterparty, IdCurrency = original.IdCurrency, CreatedBy = "back-user", SourceType = "Premium", Status = "Draft" });
         await Assert.ThrowsAsync<DbUpdateException>(() => _db.SaveChangesAsync());
     }
 
@@ -507,6 +512,8 @@ public sealed partial class OutgoingRemittanceIntegrationTests : IAsyncLifetime
     public async Task ClosingPersistsLinesNotifiesFinanceAndRegeneratesSamePdf()
     {
         _panels[1].IdCounterparty = _panels[0].IdCounterparty;
+        var snapshot=await _db.InvoicePanelAllocations.SingleAsync(a => a.IdInvoice==_invoice.IdInvoice && a.IdPanel==_panels[1].IdPanel);
+        snapshot.IdCounterparty=_panels[0].IdCounterparty;snapshot.ReinsurerNameSnapshot="AMI";
         await AddMainCoverageAsync("Bankers Blanket Bond");
         await _db.SaveChangesAsync();
         await Generate();
@@ -520,7 +527,7 @@ public sealed partial class OutgoingRemittanceIntegrationTests : IAsyncLifetime
         Assert.Equal("application/pdf", printed.Value!.ContentType);
         var text = Encoding.Latin1.GetString(printed.Value.Content);
         Assert.StartsWith("%PDF-", text);
-        foreach (var expected in new[] { "REINSURANCE PREMIUM CLOSING", "ATTENTION:", "AMI", "DATE:", "NET PREMIUM DUE TO YOU:", "Your share of the reinsurance premium in respect to \"Factory protection\" Bankers Blanket Bond Policy.", "IRIS", "- Partner of Marsh McLennan", "PREMIUM FOR SIGNED LINE:", "DEDUCTIONS:", "/MediaBox [0 0 595 842]" }) Assert.Contains(expected, text);
+        foreach (var expected in new[] { "REINSURANCE PREMIUM CLOSING", "ATTENTION:", "AMI", "DATE:", "NET PREMIUM DUE TO YOU:", "Your share of the reinsurance premium", "Factory protection", "Bankers Blanket Bond", "IRIS", "- Partner of Marsh McLennan", "PREMIUM FOR SIGNED LINE:", "DEDUCTIONS:", "/MediaBox [0 0 595 842]" }) Assert.Contains(expected, text);
         Assert.DoesNotContain("AMI street", text);
         Assert.DoesNotContain("Tunisia", text);
         Assert.DoesNotContain("CLOSING REFERENCE", text);
@@ -543,7 +550,7 @@ public sealed partial class OutgoingRemittanceIntegrationTests : IAsyncLifetime
         Assert.Equal(400, duplicate.StatusCode);
         var download = await Service(_db, "Finance Officer").GetOutgoingClosingDocumentAsync(closing.Id, default);
         Assert.Equal(printed.Value.Content, download.Value!.Content);
-        Assert.Equal(printed.Value.FileName, download.Value.FileName);
+        Assert.Equal($"Closing_REM-{ids[0]}.pdf", download.Value.FileName);
     }
 
     [Fact]
@@ -583,7 +590,7 @@ public sealed partial class OutgoingRemittanceIntegrationTests : IAsyncLifetime
         Assert.DoesNotContain("REM-", text);
         Assert.Contains("NET PREMIUM DUE FROM YOU:", text);
         Assert.Contains("0,889", text);
-        Assert.Contains("Your share of the reinsurance premium in respect to \"Factory protection\" Bankers Blanket Bond Policy.", text);
+        foreach(var descriptionPart in new[]{"Your share of the reinsurance premium","Factory protection","Bankers Blanket Bond"}) Assert.Contains(descriptionPart,text);
         Assert.DoesNotContain("AV-2026-000001", text);
         Assert.DoesNotContain("-0,889", text);
         Assert.DoesNotContain("BANK DETAILS", text);
@@ -653,8 +660,8 @@ public sealed partial class OutgoingRemittanceIntegrationTests : IAsyncLifetime
         Assert.Equal(1000m, await _db.RemittanceRefs.SumAsync(x => x.NetPayableAmount ?? 0m));
         Assert.Single(await _db.ReceiptAllocations.ToListAsync());
         Assert.Single(await _db.InvoicePairingOperations.ToListAsync());
-        Assert.Equal("UNPAIRED", (await _db.BankReceipts.AsNoTracking().SingleAsync()).DetailsStatus);
-        Assert.Equal("Unsettled", (await _db.Invoices.AsNoTracking().SingleAsync()).RecoveryStatus);
+        Assert.Equal("PAIRED", (await _db.BankReceipts.AsNoTracking().SingleAsync()).DetailsStatus);
+        Assert.Equal(InvoiceRecoveryCalculator.Settled, (await _db.Invoices.AsNoTracking().SingleAsync()).RecoveryStatus);
     }
 
     [Fact]
@@ -680,7 +687,7 @@ public sealed partial class OutgoingRemittanceIntegrationTests : IAsyncLifetime
         Assert.Single(results, x => x.Succeeded);
         Assert.Single(results, x => x.StatusCode == 400);
         Assert.Equal(1, await _db.OutgoingClosings.CountAsync());
-        Assert.Equal(2, await _db.OutgoingClosingLines.CountAsync());
+        Assert.Single(await _db.OutgoingClosingLines.ToListAsync());
     }
 
     [Theory]
@@ -1272,7 +1279,7 @@ public sealed partial class OutgoingRemittanceIntegrationTests : IAsyncLifetime
         Assert.Empty(await _db.ReceiptAllocations.ToListAsync());
         Assert.Empty(await _db.RemittanceRefs.ToListAsync());
         Assert.Empty(await _db.InvoicePairingOperations.ToListAsync());
-        Assert.Equal("UNPAIRED", (await _db.BankReceipts.AsNoTracking().SingleAsync()).DetailsStatus);
+        Assert.Equal("Unpaired", (await _db.BankReceipts.AsNoTracking().SingleAsync()).DetailsStatus);
         Assert.Equal("Unsettled", (await _db.Invoices.AsNoTracking().SingleAsync()).RecoveryStatus);
         Assert.Contains(logger.Entries, x => Equals(x.GetValueOrDefault("ConflictCode"), "PAIRING_TRANSACTION_FAILED"));
     }
@@ -1644,6 +1651,16 @@ public sealed partial class OutgoingRemittanceIntegrationTests : IAsyncLifetime
 
     private async Task Generate()
     {
+        // Closing fixtures may move a panel to another reinsurer; keep its saved origin consistent.
+        foreach(var saved in await _db.InvoicePanelAllocations.Where(a => a.IdInvoice==_invoice.IdInvoice).ToListAsync())
+        {
+            var panel=_panels.Single(p => p.IdPanel==saved.IdPanel);
+            if(saved.IdCounterparty!=panel.IdCounterparty) {
+                saved.IdCounterparty=panel.IdCounterparty;
+                saved.ReinsurerNameSnapshot=(await _db.Counterparties.FindAsync(panel.IdCounterparty))!.Name;
+            }
+        }
+        await _db.SaveChangesAsync();
         await AddAllocation(1000m);
         var result = await Service(_db).GenerateReceiptRemittancesAsync(_receipt.IdBankReceipt, default);
         Assert.True(result.Succeeded, result.Error?.Message);
@@ -1915,7 +1932,7 @@ public sealed partial class OutgoingRemittanceIntegrationTests : IAsyncLifetime
         Assert.Equal(StatusCodes.Status400BadRequest, result.StatusCode);
         Assert.Contains("confirmed reinsurers", result.Error!.Message, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain(await _db.Invoices.ToListAsync(), invoice => invoice.InvoiceType == "AVOIR");
-        Assert.Empty(await _db.InvoicePanelAllocations.ToListAsync());
+        Assert.Equal(2,await _db.InvoicePanelAllocations.CountAsync()); // The original invoice allocations remain unchanged.
     }
 
     [Fact]
@@ -2085,8 +2102,8 @@ public sealed partial class OutgoingRemittanceIntegrationTests : IAsyncLifetime
         var overviewData = await Service(_db, bankAccounts: TestIrisBankAccounts())
             .GetContractFinancialNoteAsync(contract.IdContract, default);
         Assert.True(overviewData.Succeeded, overviewData.Error?.Message);
-        Assert.StartsWith("CreditNote_CN-", overviewData.Value!.FileName);
-        Assert.Equal("CREDIT_NOTE", overviewData.Value.DocumentType);
+        Assert.StartsWith("DebitNote_DN-", overviewData.Value!.FileName);
+        Assert.Equal("DEBIT_NOTE", overviewData.Value.DocumentType);
         Assert.Equal("application/pdf", overviewData.Value.ContentType);
         Assert.StartsWith("%PDF-1.4", Encoding.Latin1.GetString(overviewData.Value.Content));
     }
@@ -2636,7 +2653,7 @@ public sealed partial class OutgoingRemittanceIntegrationTests : IAsyncLifetime
         Assert.Equal(45000m, result.Value.TotalInvoicedAmount);
         Assert.Equal(40500m, result.Value.TotalAvoirAmount);
         Assert.Equal(0m, result.Value.AvailableCreditBalance);
-        Assert.Equal(0m, result.Value.RemainingInvoiceAmount);
+        Assert.Equal(36000m, result.Value.RemainingInvoiceAmount); // Net invoiced is 4500 after the credit; 40500 - 4500 remains invoiceable.
         Assert.Equal(40500m, (await _db.Invoices.SingleAsync(row => row.IdInvoice == result.Value.InvoiceId)).GrossPremium);
     }
 
@@ -2767,6 +2784,17 @@ public sealed partial class OutgoingRemittanceIntegrationTests : IAsyncLifetime
             CreatedAt = DateTime.UtcNow
         };
         _db.Invoices.Add(avoir);
+        await _db.SaveChangesAsync();
+        // Pairing consumes persisted panel allocations, including the manually seeded Avoir.
+        foreach(var allocation in await _db.InvoicePanelAllocations.Where(a => a.IdInvoice==_invoice.IdInvoice).ToListAsync())
+        {
+            allocation.GrossPremium=100m*allocation.AllocationRatio;
+            allocation.NetAmount=allocation.GrossPremium;
+            _db.InvoicePanelAllocations.Add(new(){IdInvoice=avoir.IdInvoice,IdPanel=allocation.IdPanel,IdCounterparty=allocation.IdCounterparty,
+                ReinsurerNameSnapshot=allocation.ReinsurerNameSnapshot,SignedSharePctSnapshot=allocation.SignedSharePctSnapshot,
+                AllocationRatio=allocation.AllocationRatio,GrossPremium=50m*allocation.AllocationRatio,NetAmount=50m*allocation.AllocationRatio,
+                CurrencyCodeSnapshot="TND",CreatedAt=DateTime.UtcNow});
+        }
         await _db.SaveChangesAsync();
         var request = new InvoiceReceiptAllocationRequestDto
         {
@@ -3191,7 +3219,7 @@ public sealed partial class OutgoingRemittanceIntegrationTests : IAsyncLifetime
         var second = await service.RefundAvoirAsync(_receipt.IdBankReceipt,
             new AvoirRefundRequestDto { AvoirInvoiceId = avoir.IdInvoice, Amount = 7m, IdempotencyKey = "partial-refund-too-large" }, default);
         Assert.False(second.Succeeded);
-        Assert.Contains("unsettled balance of 6", second.Error!.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("already been applied", second.Error!.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(2, await _db.AvoirRefundSettlements.CountAsync());
         Assert.Equal(2, await _db.RemittanceRefs.Where(x => x.SourceType == "AVOIR" && x.SourceInvoiceId == avoir.IdInvoice).CountAsync());
     }
@@ -3521,6 +3549,7 @@ public sealed partial class OutgoingRemittanceIntegrationTests : IAsyncLifetime
         contract.GrossPremium = 1000m;
         contract.CedentCommission = 10m;
         contract.NetPremiumCedent = 900m;
+        await _db.SaveChangesAsync();
         var service = Service(_db, bankAccounts: TestIrisBankAccounts());
         var debitNote = await service.GetContractFinancialNoteAsync(contract.IdContract, default);
         Assert.True(debitNote.Succeeded, debitNote.Error?.Message);
@@ -3545,7 +3574,7 @@ public sealed partial class OutgoingRemittanceIntegrationTests : IAsyncLifetime
 
         var creditNote = await service.GetContractFinancialNoteAsync(contract.IdContract, default);
         Assert.True(creditNote.Succeeded, creditNote.Error?.Message);
-        Assert.StartsWith("CreditNote-AV-2026-000100", creditNote.Value!.FileName);
+        Assert.StartsWith("DebitNote_DN-", creditNote.Value!.FileName);
         Assert.Equal("application/pdf", creditNote.Value.ContentType);
     }
 

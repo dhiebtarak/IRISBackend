@@ -9,6 +9,9 @@ namespace IRISBackend.Tests
 {
     public sealed class CoverageSelectionServiceTests
     {
+        [Fact]public async Task TreatyValidatesMainCoversWithoutMandatorySectionsOrSublimits()
+        {var service=new CoverageSelectionService(new FakeCoverageRepository());var result=await service.ValidateTreatyAsync(new(){MainCoverId=1,SectionIds=[999],ExtensionIds=[888]});Assert.True(result.Succeeded,result.Error?.Message);Assert.Empty(result.Value!.SectionIds);Assert.Empty(result.Value.ExtensionIds);Assert.Equal(1,result.Value.MainCoverId);var invalid=await service.ValidateTreatyAsync(new(){MainCoverId=999});Assert.False(invalid.Succeeded);}
+
         [Fact]
         public async Task ValidateAsync_WhenSelectionIsValid_NormalizesDuplicateIdsAndAllowsMissingSlips()
         {

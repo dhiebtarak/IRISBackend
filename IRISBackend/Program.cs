@@ -178,10 +178,12 @@ builder.Services
             ValidIssuer = jwtIssuer,
             ValidAudience = jwtAudience,
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtSigningKey)),
-            ClockSkew = TimeSpan.FromMinutes(1)
+            ClockSkew = TimeSpan.Zero
         };
         options.Events = new JwtBearerEvents
         {
+            OnAuthenticationFailed = SessionAuthenticationResponses.AuthenticationFailed,
+            OnChallenge = SessionAuthenticationResponses.Challenge,
             OnTokenValidated = async context =>
             {
                 var principal = context.Principal;
@@ -196,8 +198,10 @@ builder.Services
                 var sid = principal?.FindFirstValue("sid");
                 var logout = context.HttpContext.Request.Path.Equals("/api/auth/logout", StringComparison.OrdinalIgnoreCase)
                     && HttpMethods.IsPost(context.HttpContext.Request.Method);
-                if (!await sessionService.ValidateAsync(sid, userId, logout, context.HttpContext.RequestAborted))
+                var failure = await sessionService.ValidationFailureAsync(sid, userId, logout, context.HttpContext.RequestAborted);
+                if (failure is not null)
                 {
+                    context.HttpContext.Items[SessionAuthenticationResponses.FailureKey] = failure;
                     context.Fail("The session is unavailable."); return;
                 }
                 if (context.HttpContext.Request.Path.StartsWithSegments("/api") && !context.HttpContext.Request.Path.StartsWithSegments("/api/health") && !logout)
@@ -309,6 +313,18 @@ builder.Services.AddScoped<ILoginAuditRepository, LoginAuditRepository>();
 builder.Services.AddScoped<ICounterpartyRepository, CounterpartyRepository>();
 builder.Services.AddScoped<IReferenceDataRepository, ReferenceDataRepository>();
 builder.Services.AddScoped<IContractRepository, ContractRepository>();
+builder.Services.AddScoped<IXolContractService, XolContractService>();
+builder.Services.AddScoped<ProportionalRepository>();
+builder.Services.AddScoped<ProportionalContractService>();
+builder.Services.AddHostedService<ProportionalClosingReminderService>();
+builder.Services.AddHostedService<ProportionalStatementDueNotificationService>();
+builder.Services.AddScoped<StatementFrequencyCalculator>();
+builder.Services.AddScoped<StatementCalculationService>();
+builder.Services.AddScoped<SlidingScaleCommissionCalculator>();
+builder.Services.AddScoped<ProfitCommissionCalculator>();
+builder.Services.AddScoped<ReserveCalculationService>();
+builder.Services.AddScoped<DeficitCarryForwardService>();
+builder.Services.AddScoped<ReinsurerClosingCalculationService>();
 builder.Services.AddScoped<IContractPlacementRepository, ContractPlacementRepository>();
 builder.Services.AddScoped<ICoverageRepository, CoverageRepository>();
 builder.Services.AddHttpContextAccessor();

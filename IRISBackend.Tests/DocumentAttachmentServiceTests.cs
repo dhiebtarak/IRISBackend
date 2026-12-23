@@ -219,6 +219,8 @@ public sealed class DocumentAttachmentServiceTests
 
     private sealed class FakeContractRepository : IContractRepository
     {
+        public Task<Contract?> GetXolContractAsync(int id, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
         private readonly int _accessibleContractId;
 
         public FakeContractRepository(int accessibleContractId) => _accessibleContractId = accessibleContractId;
