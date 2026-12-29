@@ -318,8 +318,10 @@ namespace IRISBackend.Services
         private async Task NotifyBackOfficerContractReadyForDebitNoteAsync(Contract contract, string createdBy, CancellationToken cancellationToken)
         {
             if (_db is null) return;
-            var proportional=contract.ContractTreatyProp is not null;
-            var notificationType=proportional?"ProportionalContractBound":"ContractReadyForDebitNote";
+            var proportional = contract.ContractTreatyProp is not null;
+            var xol = contract.TypeOfBusiness == "XOL";
+            var notificationType = proportional ? "ProportionalContractBound"
+                : xol ? "XolContractBound" : "ContractReadyForDebitNote";
             var exists = await _db.Notifications.AnyAsync(item =>
                 item.NotificationType == notificationType &&
                 item.EntityType == "CONTRACT" &&
@@ -336,11 +338,15 @@ namespace IRISBackend.Services
                     RecipientUserId = recipient,
                     RecipientRole = "Back Officer",
                     NotificationType = notificationType,
-                    Title = proportional?"Treaty ready for statements":"Contract ready for debit note",
-                    Message = proportional?$"Treaty {contract.Umr} - {contract.Name} is bound and ready for statements.":$"Contract {contract.Umr} - {contract.Name} is bound and ready for its debit note.",
+                    Title = proportional ? "Treaty ready for statements" : xol ? "XOL contract bound" : "Contract ready for debit note",
+                    Message = proportional ? $"Treaty {contract.Umr} - {contract.Name} is bound and ready for statements."
+                        : xol ? $"XOL contract {contract.Umr} - {contract.Name} is bound."
+                        : $"Contract {contract.Umr} - {contract.Name} is bound and ready for its debit note.",
                     EntityType = "CONTRACT",
                     EntityId = contract.IdContract,
-                    TargetRoute = proportional?$"/workspace/reassurance/back-officer/contracts/proportional/{contract.IdContract}":$"/back-office/contracts/{contract.IdContract}/overview",
+                    TargetRoute = proportional ? $"/workspace/reassurance/back-officer/contracts/proportional/{contract.IdContract}"
+                        : xol ? $"/workspace/reassurance/back-officer/contracts/xol/{contract.IdContract}"
+                        : $"/back-office/contracts/{contract.IdContract}/overview",
                     IsRead = false,
                     CreatedAt = DateTime.UtcNow,
                     CreatedBy = createdBy
@@ -426,6 +432,12 @@ namespace IRISBackend.Services
             if (request.SignedSharePct.HasValue && request.SignedSharePct.Value > availableShare)
             {
                 errors.Add($"signedSharePct cannot exceed the available contract share of {availableShare}.");
+            }
+
+            if(contract.TypeOfBusiness=="XOL")
+            {
+                if(!(request.BrokerageIrisPct??request.BrokeragePct).HasValue)errors.Add("Enter brokerage explicitly for this XOL reinsurer.");
+                if(request.OtherDeductions is not (null or 0m)||request.OtherDeductionsPercentage is not (null or 0m))errors.Add("XOL layers do not support other deductions.");
             }
 
             var candidate = new ContractPanel

@@ -61,6 +61,9 @@ public sealed class CurrencyDeploymentIntegrationTests
                 client.DefaultRequestHeaders.Add("X-Test-Role", "claims");
                 Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/reference-data/currencies")).StatusCode);
                 client.DefaultRequestHeaders.Remove("X-Test-Role"); client.DefaultRequestHeaders.Add("X-Test-Role", "front");
+                var types = (await client.GetFromJsonAsync<ContractTypeReferenceDto[]>("/api/reference-data/contract-types"))!;
+                Assert.Equal(new[] { "FACULTATIVE", "QUOTA_SHARE", "SURPLUS", "XOL" }, types.Select(t => t.Code));
+                Assert.All(types, type => Assert.True(type.IsImplemented));
                 var currencies = (await client.GetFromJsonAsync<CurrencyReferenceDto[]>("/api/reference-data/currencies"))!;
                 Assert.Contains(currencies, c => c.Id == originalId && c.Code == "TND" && c.IsDefault);
                 Assert.Contains(currencies, c => c.Id == fcfaId && c.Code == "FCFA" && c.DecimalPlaces == 0 && !c.IsDefault);
