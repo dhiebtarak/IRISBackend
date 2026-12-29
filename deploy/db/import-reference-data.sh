@@ -123,4 +123,8 @@ compose exec -T db sh -c 'SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" /opt/mssql-tools18
 compose exec -T db sh -c 'SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -V 16 -f 65001 -d "$DB_NAME"' \
   < "$deploy_dir/../IRISBackend/Deployment/20261116_add_fcfa_currency.sql"
 
-echo "Imported 9 original currencies plus FCFA, 38 coverage items and 37 coverage relationships. Audit user references now point to the supplied deployed Admin ID."
+# SCRUM-202: keep the historic addition immutable, then apply the canonical-code increment.
+compose exec -T db sh -c 'SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -V 16 -f 65001 -d "$DB_NAME"' \
+  < "$deploy_dir/../docs/20261229_scrum202_xof_currency.sql"
+
+echo "Imported 9 original currencies plus XOF, 38 coverage items and 37 coverage relationships. Audit user references now point to the supplied deployed Admin ID."
