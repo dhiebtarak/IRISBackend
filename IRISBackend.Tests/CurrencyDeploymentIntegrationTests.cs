@@ -43,6 +43,13 @@ public sealed class CurrencyDeploymentIntegrationTests
             Assert.Equal(fcfaId, fcfa.IdCurrency); Assert.False(fcfa.IsDefault); Assert.True(fcfa.IsActive);
             Assert.Equal(0, fcfa.DecimalPlaces); Assert.Equal("FCFA", fcfa.CurrencySymbol); Assert.Equal("West and Central Africa", fcfa.Country);
 
+            // The release policy retains the historical FCFA ID and exposes XOF separately.
+            var separateXof = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Deployment", "20261229_release_xof_separate_reference.sql"));
+            await db.Database.ExecuteSqlRawAsync(separateXof);
+            await db.Database.ExecuteSqlRawAsync(separateXof);
+            var xofId = await db.Currencies.Where(c => c.CurrencyCode == "XOF").Select(c => c.IdCurrency).SingleAsync();
+            Assert.NotEqual(fcfaId, xofId);
+
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Testing" });
             builder.WebHost.UseUrls("http://127.0.0.1:0");
             builder.Services.AddDbContext<IRISBackendContext>(o => o.UseSqlServer(db.Database.GetConnectionString()));
@@ -67,6 +74,7 @@ public sealed class CurrencyDeploymentIntegrationTests
                 var currencies = (await client.GetFromJsonAsync<CurrencyReferenceDto[]>("/api/reference-data/currencies"))!;
                 Assert.Contains(currencies, c => c.Id == originalId && c.Code == "TND" && c.IsDefault);
                 Assert.Contains(currencies, c => c.Id == fcfaId && c.Code == "FCFA" && c.DecimalPlaces == 0 && !c.IsDefault);
+                Assert.Contains(currencies, c => c.Id == xofId && c.Code == "XOF" && c.Symbol == "XOF" && c.DecimalPlaces == 0 && !c.IsDefault);
                 Assert.Equal(HttpStatusCode.MethodNotAllowed, (await client.PostAsJsonAsync("/api/reference-data/currencies", new { code = "FCFA" })).StatusCode);
             }
             finally { await app.StopAsync(); }

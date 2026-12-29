@@ -29,7 +29,9 @@
 
   <ItemGroup>
     <None Update="Deployment\20261116_add_fcfa_currency.sql" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="..\docs\20261229_scrum202_xof_currency.sql" Link="Deployment\20261229_scrum202_xof_currency.sql" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- Historical rename is retained for regression tests only; the release policy keeps FCFA unchanged. -->
+    <Content Include="..\docs\20261229_scrum202_xof_currency.sql" Link="Deployment\20261229_scrum202_xof_currency.sql" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+    <Content Include="..\docs\20261229_release_xof_separate_reference.sql" Link="Deployment\20261229_release_xof_separate_reference.sql" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Update="Deployment\20261103_access_activity.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Deployment\20261110_counterparty_contacts.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Deployment\20261110_bank_identifier_lengths.sql" CopyToOutputDirectory="PreserveNewest" />
