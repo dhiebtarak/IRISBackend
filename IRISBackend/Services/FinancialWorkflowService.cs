@@ -1,4 +1,4 @@
-using IRISBackend.DTOs;
+﻿using IRISBackend.DTOs;
 using IRISBackend.Models;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
@@ -1176,7 +1176,13 @@ public sealed partial class FinancialWorkflowService : IFinancialWorkflowService
             if(!contracts.TryGetValue(item.ContractId!.Value,out var contract))continue;
             item.ContractType=contract.TypeOfBusiness;
             var workspace=item.RecipientRole=="Front Officer"?"front-officer":"back-officer";
-            var route=contract.IsProportional?$"/workspace/reassurance/{workspace}/contracts/proportional/{contract.IdContract}":workspace=="front-officer"?$"/workspace/reassurance/{workspace}/contracts/new/overview?contractId={contract.IdContract}":$"/workspace/reassurance/{workspace}/contracts/{contract.IdContract}/overview";
+            var route = contract.IsProportional
+                ? $"/workspace/reassurance/{workspace}/contracts/proportional/{contract.IdContract}"
+                : contract.TypeOfBusiness == "XOL"
+                    ? $"/workspace/reassurance/{workspace}/contracts/xol/{contract.IdContract}"
+                    : workspace == "front-officer"
+                        ? $"/workspace/reassurance/{workspace}/contracts/new/overview?contractId={contract.IdContract}"
+                        : $"/workspace/reassurance/{workspace}/contracts/{contract.IdContract}/overview";
             if(item.InvoiceId.HasValue)route+=(route.Contains('?')?"&":"?")+"invoiceId="+item.InvoiceId.Value;
             item.TargetRoute=route;
         }

@@ -10,5 +10,6 @@ public sealed partial class ContractRepository
         .Include(c => c.ContractPanels).ThenInclude(p => p.IdCounterpartyNavigation)
         .Include(c => c.ContractTreatyNonprops).ThenInclude(l => l.Installments)
         .Include(c => c.ContractTreatyNonprops).ThenInclude(l => l.Reinstatements)
+        .Include(c => c.ContractTreatyNonprops).ThenInclude(l => l.Adjustments)
         .SingleOrDefaultAsync(c => c.IdContract == contractId && c.IsCurrent, cancellationToken);
 }

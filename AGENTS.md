@@ -14,3 +14,5 @@ These instructions apply to every feature, bug fix, refactoring, and Jira ticket
 - If session history or deployment records are incomplete, reconstruct from Git, diffs, documentation, and schema metadata and explicitly report anything that cannot be verified.
 
 The retrospective audit for the session beginning with MCP access and SCRUM-170 is recorded in `docs/20261216_session_database_audit.md`. Its read-only readiness script is `docs/20261216_session_database_readiness.sql`.
+
+XOL audit and deployment order: `docs/20261222_xol_epic.md`. Both the proportional and XOL audits are retained in this integrated checkout.

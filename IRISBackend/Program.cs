@@ -286,6 +286,8 @@ builder.Services.AddOptions<AccessActivityOptions>().Bind(builder.Configuration.
 builder.Services.AddScoped<AuthSessionService>();
 builder.Services.AddScoped<AccessActivityService>();
 builder.Services.AddHostedService<AccessActivityWorker>();
+builder.Services.AddScoped<XolInstallmentFollowupService>();
+builder.Services.AddHostedService<XolInstallmentReminderWorker>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<ITokenService, TokenService>();
 builder.Services.AddScoped<UserService>();
