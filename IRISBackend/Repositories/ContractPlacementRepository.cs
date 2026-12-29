@@ -34,6 +34,7 @@ namespace IRISBackend.Repositories
             CancellationToken cancellationToken = default)
         {
             return _dbContext.Contracts
+                .Include(contract => contract.ContractTreatyProp)
                 .Include(contract => contract.ContractPanels)
                     .ThenInclude(panel => panel.IdCounterpartyNavigation)
                 .Include(contract => contract.IdCurrencyNavigation)

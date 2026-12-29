@@ -123,4 +123,8 @@ compose exec -T db sh -c 'SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" /opt/mssql-tools18
 compose exec -T db sh -c 'SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -V 16 -f 65001 -d "$DB_NAME"' \
   < "$deploy_dir/../IRISBackend/Deployment/20261116_add_fcfa_currency.sql"
 
-echo "Imported 9 original currencies plus FCFA, 38 coverage items and 37 coverage relationships. Audit user references now point to the supplied deployed Admin ID."
+# Fresh reference bootstrap only: preserve the historic FCFA row and add XOF as a separate ID.
+compose exec -T db sh -c 'SQLCMDPASSWORD="$MSSQL_SA_PASSWORD" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -V 16 -f 65001 -d "$DB_NAME"' \
+  < "$deploy_dir/../docs/20261229_release_xof_separate_reference.sql"
+
+echo "Imported 9 original currencies plus separate FCFA and XOF references, 38 coverage items and 37 coverage relationships. Audit user references now point to the supplied deployed Admin ID."

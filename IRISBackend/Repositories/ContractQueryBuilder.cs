@@ -27,7 +27,7 @@ namespace IRISBackend.Repositories
                 ContractTypeNames.TreatyProportionalSurplus => contracts.Where(contract =>
                     contract.ContractTreatyProp != null &&
                     contract.ContractTreatyProp.ContractTreatyPropSurplu != null),
-                ContractTypeNames.TreatyNonProportional => contracts.Where(contract => contract.ContractTreatyNonprops.Any()),
+                ContractTypeNames.TreatyNonProportional => contracts.Where(contract => (contract.TypeOfBusiness == "XOL" || contract.ContractTreatyNonprops.Any())),
                 _ => contracts
             };
 
@@ -108,7 +108,7 @@ namespace IRISBackend.Repositories
                         ? ContractTypeNames.TreatyProportionalQuotaShare
                         : contract.ContractTreatyProp != null && contract.ContractTreatyProp.ContractTreatyPropSurplu != null
                             ? ContractTypeNames.TreatyProportionalSurplus
-                            : contract.ContractTreatyNonprops.Any()
+                            : (contract.TypeOfBusiness == "XOL" || contract.ContractTreatyNonprops.Any())
                                 ? ContractTypeNames.TreatyNonProportional
                                 : null,
                 TypeOfBusiness = contract.TypeOfBusiness,
@@ -140,7 +140,7 @@ namespace IRISBackend.Repositories
                         ? ContractTypeNames.TreatyProportionalQuotaShare
                         : contract.ContractTreatyProp != null && contract.ContractTreatyProp.ContractTreatyPropSurplu != null
                             ? ContractTypeNames.TreatyProportionalSurplus
-                            : contract.ContractTreatyNonprops.Any()
+                            : (contract.TypeOfBusiness == "XOL" || contract.ContractTreatyNonprops.Any())
                                 ? ContractTypeNames.TreatyNonProportional
                                 : null,
                 Status = contract.Status,

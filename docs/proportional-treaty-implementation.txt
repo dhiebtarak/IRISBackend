@@ -1,0 +1,218 @@
+PROPORTIONAL TREATY IMPLEMENTATION - 25 NOVEMBER 2026
+
+IMPLEMENTATION
+Quota Share and Surplus use the existing Contract/CONTRACT_TREATY_PROP and child tables. Their creation, draft, overview, references, versioning, configuration, statements, reserves, deficits, placement and reinsurer draft-closing workflows are implemented.
+
+Reused: shared Facultative cedent/coverage selectors (extracted from its existing code), contract styling, existing counterparties autocomplete, ContractPlacementService/panel APIs, ContractPanel models, existing Mister Clippy/document APIs/storage, RemittanceRef, outgoing closing PDF/payment infrastructure, existing Notification records.
+
+No commits, pushes, resets, reverts, checkout or clean operations. Initial frontend artifacts/ and backend untracked version 1 file were preserved. The temporary baseline is a separate git archive of HEAD, not a checkout or change to your working files.
+
+CALCULATION STRUCTURE
+Services/Proportional/StatementCalculationService.cs - item classification, totals, applied share, snapshots, editable/manual overrides and orchestration.
+SlidingScaleCommissionCalculator.cs - boundary and interpolation rules.
+ProfitCommissionCalculator.cs - technical result, expenses, loss-ratio ceiling and commission.
+DeficitCarryForwardService.cs - FIFO, partial consumption, expiry, history.
+ReserveCalculationService.cs - retention, linked releases, remaining amounts, interest and tax.
+ReinsurerClosingCalculationService.cs - signed lines, brokerage, stored other deductions and optional future inclusion switch.
+ProportionalCalculations.cs - contractual financial summary and anchored statement frequency/date calculations.
+ProportionalPanelCalculations.cs - extension of existing PremiumCalculationService for treaty panel values at 100%.
+ProportionalContractService partial files enforce role, ownership, type, status, validation, transactions and version conflicts. Controllers contain no financial formulas. Angular requests backend previews and uses saved backend results.
+
+FORMULAS AND PERCENTAGE UNITS
+All rates are stored as percentage points: 10 means 10%, so each multiplication divides by 100. All calculations use C# decimal; monetary results round away from zero to the currency precision (maximum four decimals). Financial response records serialize decimals as strings.
+- QS retention/cession = capacity * rate / 100; final QS retention + cession must be 100%.
+- Surplus capacity = cedent retention + maximum cession. Lines/co-insurance do not multiply that capacity.
+- Starting commission = EPI * commission% / 100; IRIS brokerage = EPI * 2.5 / 100.
+- Statement credit = Premium + portfolio entries + reserves released + reserve interest, with negative debit items transferred to credit.
+- Statement debit = commission + overriding commission + tax + paid losses + reserves retained + portfolio withdrawals + profit commission, with negative credit items transferred to debit.
+- Balance = total credit - total debit.
+- At 100%: share amount = balance * applied share% / 100; otherwise share amount = balance.
+- Share-level statements convert to a 100% closing basis using balance * 100 / applied contract share%. A missing/zero conversion basis blocks closing.
+- Sliding commission: maximum rate below/equal minimum loss ratio, minimum rate above/equal maximum loss ratio, otherwise maxRate - ((actualLR-minLR)/(maxLR-minLR))*(maxRate-minRate). Amount = premiumBase * rate / 100.
+- Management expenses = premiumBase * management% / 100.
+- Technical result = earned premium - incurred losses - ordinary commission - management - other confirmed expenses.
+- Available deficits consume positive technical result oldest first. Adjusted result = technical result - available carried-forward deficit. The breakdown separately records the available amount and actual consumption. PC = max(0,adjusted) * PC% / 100, or zero above the maximum loss ratio.
+- New deficit = max(0,-current technical result). Unused old deficit remains on its original ledger; it is not duplicated as a new deficit. The total carry-forward equals the negative adjusted result when negative (remaining old deficit plus newly originated loss).
+- Reserve retention = configured base * reserve% / 100. Claim bases are explicitly selectable: PaidLosses, OutstandingClaims or IncurredLosses.
+- Release = original retained amount - previously released amounts, capped at remaining eligible balance; partial releases are supported and linked to the original retention.
+- Interest = released reserve * annual interest% / 100 * actual retention days / 365. Tax = interest * tax% / 100. Explicit reserve event dates drive actual-day calculation; receiving dates are not assumed to be cash event dates.
+- Closing signed line = statement amount at 100% * reinsurer share% / 100.
+- Brokerage = signed line * panel brokerage% / 100.
+- Current total deductions = brokerage only; net payable = signed line - total deductions. Other deductions are stored/displayed separately and remain unapplied.
+
+SNAPSHOTS AND ACCOUNTING SAFETY
+Statements store IsAt100Percent, AppliedShareBasis, AppliedSharePct, Balance, ShareAmount, AmountAt100Percent, entry/manual flags, calculation inputs and full breakdown JSON. Configuration and financial edits do not overwrite submitted statements. Submitted statements are immutable pending an agreed correction workflow.
+Reserves store original base, rate, calculated and actual amounts, dates and sources. Releases and deficit uses have separate audit records. Consumed/expired deficits remain historical records.
+Changing frequency is blocked after any saved draft (including a zero-valued draft) or received statement exists. Mixed 100%/share-level reserve or deficit balances are blocked rather than silently converted. A profit-commission period cannot mix accounting bases.
+Only confirmed scoped reinsurers receive closing drafts. Single-remittance, batch-confirmation, finance-start and outgoing-closing entry points enforce draft validation. Source type ProportionalStatement is recognized by existing remittance/PDF infrastructure.
+
+DATABASE DEPLOYMENT
+Script: IRISBackend/Deployment/20261125_proportional_treaty.sql
+Additive, transaction + deployment application lock, existence checks, FKs and unique indexes. No historical EF migration chain, user/Identity recreation, DROP, TRUNCATE or business-data deletion.
+Reused existing CONTRACT_TREATY_PROP / QUOTA_SHARE / SURPLUS. Added contractual basis/audit/version fields and surplus limit/co-insurance. Existing PC expense/loss-ratio precision widens safely from decimal(19,4) to decimal(19,8), with a range guard.
+Eight normalized tables: PROP_FREQUENCY, PROP_RESERVE_CONFIG, PROP_STATEMENT, PROP_STATEMENT_ENTRY, PROP_RETAINED_RESERVE, PROP_RESERVE_RELEASE, PROP_DEFICIT, PROP_DEFICIT_USE.
+REMITTANCE_REF adds nullable statement FK, brokerage/other-deduction snapshots and validated flag. Existing attachment columns hold document type and confidentiality; no new attachment table.
+
+LOCAL DEPLOYMENT VERIFIED
+Environment: Development.
+Configured instance: (localdb)\MSSQLLocalDB.
+Actual SQL server: IRISTNLT40\LOCALDB#B6DB2360.
+Database: IRISBackend. Verified local machine, LocalDB identity and local physical files.
+Stopped only verified local backend dotnet process PID 24380; SQL Server and unrelated apps were not stopped.
+Backup: artifacts/database-backups/IRISBackend_before_proportional_20261125_155928_063.bak
+BACKUP COPY_ONLY CHECKSUM and RESTORE VERIFYONLY succeeded before applying schema. Script executed twice successfully; all original-column data hashes for all 54 pre-existing tables matched before/after. EF queries for all new tables passed. No remote, production or office database was modified. No test business records were inserted into your development database.
+For test/office deployment: use the same reviewed script explicitly against the confirmed target, first create/verify a recoverable backup, stop its writers using your deployment process, apply, then verify schema and original data. The script does not auto-connect or deploy to another server.
+
+API ENDPOINTS (prefix /api/contracts)
+POST proportional                          create/draft (Front Officer)
+GET/PUT proportional/{id}                   read/update
+POST proportional/preview                   contractual financial preview
+POST proportional/{id}/ready                ReadyForPlacement
+POST proportional/{id}/frequency/preview    dates preview
+PUT proportional/{id}/frequency             regenerate untouched periods
+PUT proportional/{id}/reserves              Premium and Claim configuration
+PUT proportional/{id}/profit-commission     PC/carry-forward configuration
+GET proportional/statement-items            entry metadata
+POST proportional/{id}/statements/{sid}/calculate
+PUT proportional/{id}/statements/{sid}       draft/submit (Back Officer)
+POST proportional/{id}/statements/{sid}/closing
+POST proportional/{id}/statements/{sid}/reminder
+POST proportional/{id}/statements/{sid}/closings/{rid}/validate
+GET proportional/closings/follow-up?search=&status=Submitted&page=1
+Existing contracts/{id}/panels, panels/{panelId}, panels/{panelId}/confirm and start-binding APIs are reused. Existing document upload/download/archive and outgoing-closing/PDF APIs remain authoritative.
+
+SWAGGER EXAMPLES - replace reference IDs with active records from your own reference APIs; use latest version from GET after each mutation.
+Create Quota Share:
+{"saveDraft":false,"kind":"QuotaShare","name":"QS test","counterpartyId":1,"currencyId":1,"inceptionDate":"2027-01-01","expiryDate":"2027-12-31","coverageSelection":{"primaryMainCoverId":1,"mainCoverId":1,"coverageIds":[1],"sectionIds":[],"extensionIds":[]},"capacity":"5000000","retentionPct":"25","cessionPct":"75","epi":"2000000","startingCommissionPct":"30","commissionType":"Fixed","writtenSharePct":"25","signedSharePct":"20","shareBasis":"Signed","premiumBase":"Premium","claimReserveBase":"PaidLosses","lossRatioBase":"IncurredLosses"}
+Surplus uses kind Surplus, cedentRetention 500000 and maximumCession 4500000, with optional limitCapacity, coInsurancePct and numberOfSurplusLines; omit QS-only percentages.
+Frequency:
+{"version":1,"frequency":"Quarterly","statementDelayUnit":"Months","statementDelay":1,"settlementDelayUnit":"Months","settlementDelay":2}
+Reserves:
+{"version":2,"reserves":[{"kind":"Premium","ratePct":"10","releaseTiming":"NextStatement","interestPct":"5","taxPct":"10"},{"kind":"Claim","ratePct":"20","releaseTiming":"SamePeriodNextYear","interestPct":null,"taxPct":null}]}
+Profit commission:
+{"version":3,"ratePct":"20","managementExpensePct":"5","maximumLossRatioPct":"80","calculationPeriodMonths":12,"deficitYears":5,"unlimited":false}
+Statement draft/submit:
+{"version":4,"saveDraft":false,"isAt100Percent":true,"receivingDate":"2027-04-05","reserveEventDate":"2027-04-05","entries":{"Premium":"1000","Commission":"50"},"manualOverrides":["Commission"],"earnedPremium":"1000","incurredLosses":"100","outstandingClaims":"20","actualLossRatioPct":"10","otherConfirmedExpenses":"0"}
+With 10% premium reserve, no eligible release and 20% signed share, the above yields credit 1000, debit 150, balance 850, shareAmount 170. A saved GET includes authoritative entries and breakdowns; IDs and version remain numeric, financial result records use decimal strings.
+Closing:
+{"version":5,"premiumReference":"ACTUAL-CEDENT-REFERENCE","issueDate":"2027-04-10"}
+Version-only actions:
+{"version":6}
+Example closing response row for a 1000 premium / 300 commission statement, 10% reinsurer share and 2.5% brokerage:
+{"id":101,"panelId":12,"reinsurer":"Example reinsurer","sharePct":"10","premiumSignedLine":"70","brokeragePct":"2.5","brokerageAmount":"1.75","otherDeductions":"10","totalDeductions":"1.75","netPayable":"68.25","status":"Draft","validated":false}
+
+VALIDATION AND TESTS
+Angular production build passes; initial bundle budget warning remains (about 1.12 MB against 900 KB).
+Affected frontend suite: 78/78 passed (new forms/dialogs plus Facultative selectors, document attachments, autocomplete, type selection, list navigation).
+Full frontend suite (final run): 353 passed / 14 failed / 3 unhandled errors. Separate original HEAD snapshot: 343 passed / the same 14 failures / same 3 unhandled errors. Failure names match exactly (artifacts/prop/baseline-comparison.txt). These existing workspace/financial-service fixtures were not rewritten to conceal failures. The final run has exactly the same failures as original HEAD.
+Backend regression suite: 97 passed, including Proportional calculations/integration, XOL, Facultative, placement, attachment and UMR tests. Closing PDF/draft validation and outgoing-closing generation passed in an isolated test too.
+Backend Release build passes, with two existing NU1903 AutoMapper 16.2.0 advisory warnings.
+The additional workflow run passed 53 tests including actual Ready/add-panel/confirm/bind for both types and the proportional notification. Integration tests create/reopen both treaty types on disposable local SQL databases and cover ownership, wrong type, versions, statement overrides, reserve persistence, cross-contract IDs, release rollback, confirmed-only closing rows, individual validation, batch payment guard and reminder idempotence.
+See artifacts/prop-regression-tests.log, artifacts/prop-release-build.log, artifacts/prop-deployment.log and frontend artifacts/prop/*.log for evidence. Both final frontend comparison and affected tests were repeated after UI updates.
+
+PENDING PRODUCT OWNER RULES / EXPLICIT LIMITS
+- Signed share is the confirmed full-treaty convention; Written remains configurable.
+- Confirm final premium, loss-ratio and claim-reserve bases per contract. Unset bases require explicit inputs/overrides, not an invented automatic calculation.
+- Confirm the initial date for days outstanding and the first automatic reminder. DaysOutstanding remains null. After an explicit first reminder, the hourly scheduler repeats at the stored 15-day interval using internal BO notifications. No cedent email integration was invented.
+- Confirm renewal/cross-contract carry-forward of reserves and deficits. This implementation keeps them strictly within the originating contract and refuses mixed accounting bases with outstanding balances.
+- Confirm negative statement settlement direction and collection workflow; negative balances remain signed, and outgoing payment requires the existing positive-payable checks.
+- Confirm statement corrections after submission, frequency regeneration after entered drafts, and the actual cedent settlement event. SettledDate is nullable; reinsurer payment is not silently presented as cedent settlement.
+- Deficit expiry is origin period end plus configured years, available strictly before the expiry date. Prior unused deficits are preserved, not duplicated into each new deficit.
+- Profit calculation periods are anchored to inception and include the final partial period. Every preceding statement in that period must be submitted; missing periods are not silently treated as zero. Historical submitted period inputs are aggregated; explicit reported loss ratio is used when no configured ratio basis exists. Validate this reporting convention.
+- UMR type codes QS and S extend the existing generator and separate sequences; validate naming with the Product Owner.
+- Confidentiality labels are existing attachment metadata; no new role-grant meaning was invented.
+- Add Claim is a disabled button because the supplied proportional specification covers its header presence, not a treaty claim implementation.
+- This frontend branch lacks the previous XOL UI files. No branch switch/restoration was performed. Existing backend XOL tests pass; XOL browser regression cannot be claimed on this branch.
+- Browser/visual end-to-end smoke testing was not performed. Do not treat production compilation or service integration tests as browser coverage.
+
+MANUAL VALIDATION
+1. Rebuild/restart the backend in Visual Studio (the verified local backend was stopped for schema deployment), then restart/refresh Angular to load current chunks.
+2. Sign in as Front Officer; Create Contract > Treaty > Quota Share. Enter an active cedent/currency/coverage and the QS example; verify server preview, Save Draft, reopen, then Create Contract/UMR.
+3. Repeat for Surplus; verify capacity 500000 + 4500000 = 5000000. Check desktop/mobile View details routes to the proportional overview.
+4. Configure frequency and preview quarterly dates; configure reserves and PC; reopen each configuration and verify values persist. Unlimited must clear/disable years.
+5. Mark Ready for Placement, add active reinsurers, edit/confirm shares within contract shares, attach typed/confidentiality-labelled documents, then Start binding. Verify only current contract panel tabs/documents appear.
+6. Sign in as Back Officer. Open statement, enter its actual receiving date, toggle 100% basis as appropriate, enter amounts, calculate, manually override commission/interest/tax, Save Draft and reopen. Verify overrides persist, debit is blue/credit green, and negatives switch sides.
+7. Submit once; verify receiving/expected settlement dates, locked submitted inputs, calculation snapshots and later reserve release capped to previous retention. Test a wrong contract statement ID, stale version and FO mutation: reject without writes.
+8. Open closing follow-up, send a reminder, record actual premium reference/date. Verify drafts only for confirmed reinsurers, full-treaty signed percentages and brokerage-only deductions. Validate one draft at a time; unvalidated lines cannot enter payment.
+9. Use existing Outgoing Remittances closing/PDF workflow and Finance closing payment workflow for validated positive rows. Verify monetary totals against stored backend values. Negative balances require the pending settlement-direction decision.
+10. Check existing Facultative and available XOL screens in the correct branch; compare against the documented existing frontend test failures.
+
+FINAL VERIFICATION
+97 backend regression tests passed, followed by 34 financial tests and 28 focused calculation tests as the final guards were added. Both treaty types passed the real Ready/add-panel/confirm/bind services and notification checks. Backend Release build passed after the final changes.
+78 affected frontend tests passed. Final Proportional dialog/error-format tests passed after labelled financial breakdowns and ASP.NET validation-message support. Angular production build passed. Full-suite baseline comparison remains exactly 14 pre-existing failures and three pre-existing unhandled errors.
+Existing warnings: Angular initial bundle size; AutoMapper NU1903 advisories. Manual browser smoke testing remains outstanding. Backend was left stopped so Visual Studio can rebuild/restart without a second background host locking the DLL.
+
+MODIFIED/CREATED FILES (working-tree snapshot)
+BACKEND:
+ M IRISBackend/DTOs/DocumentAttachmentResponseDto.cs
+ M IRISBackend/DTOs/DocumentUploadRequestDto.cs
+ M IRISBackend/Models/IRISBackendContext.Contracts.cs
+ M IRISBackend/Program.cs
+ M IRISBackend/Repositories/ContractPlacementRepository.cs
+ M IRISBackend/Services/ContractPlacementService.cs
+ M IRISBackend/Services/ContractUmrGenerator.cs
+ M IRISBackend/Services/DocumentAttachmentService.cs
+ M IRISBackend/Services/FinancialWorkflowService.OutgoingRemittances.cs
+ M IRISBackend/Services/FinancialWorkflowService.cs
+ M IRISBackend/Services/PremiumCalculationService.cs
+ M IRISBackend/Services/ReferenceDataService.cs
+?? IRISBackend.Tests/ProportionalCalculationTests.cs
+?? IRISBackend.Tests/ProportionalIntegrationTests.cs
+?? IRISBackend/Controllers/ContractsController.Proportional.cs
+?? IRISBackend/DTOs/ProportionalDtos.cs
+?? IRISBackend/Deployment/20261125_proportional_treaty.sql
+?? IRISBackend/Mappings/ProportionalMappingProfile.cs
+?? IRISBackend/Models/Contract.Proportional.cs
+?? IRISBackend/Models/IRISBackendContext.Proportional.cs
+?? IRISBackend/Repositories/ProportionalRepository.cs
+?? IRISBackend/Services/Proportional/DeficitCarryForwardService.cs
+?? IRISBackend/Services/Proportional/ProfitCommissionCalculator.cs
+?? IRISBackend/Services/Proportional/ProportionalCalculations.cs
+?? IRISBackend/Services/Proportional/ProportionalPanelCalculations.cs
+?? IRISBackend/Services/Proportional/ReinsurerClosingCalculationService.cs
+?? IRISBackend/Services/Proportional/ReserveCalculationService.cs
+?? IRISBackend/Services/Proportional/SlidingScaleCommissionCalculator.cs
+?? IRISBackend/Services/Proportional/StatementCalculationService.cs
+?? IRISBackend/Services/ProportionalClosingReminderService.cs
+?? IRISBackend/Services/ProportionalContractService.Configuration.cs
+?? IRISBackend/Services/ProportionalContractService.Statements.cs
+?? IRISBackend/Services/ProportionalContractService.cs
+?? IRISBackend/Validators/ProportionalValidators.cs
+?? docs/proportional-treaty-implementation.txt
+
+FRONTEND:
+ M src/app/app.routes.ts
+ M src/app/contracts/contract-type-selection/contract-type-selection.component.html
+ M src/app/contracts/contract-type-selection/contract-type-selection.component.spec.ts
+ M src/app/contracts/contract-type-selection/contract-type-selection.component.ts
+ M src/app/contracts/contracts-list/contracts-list.component.html
+ M src/app/contracts/contracts-list/contracts-list.component.spec.ts
+ M src/app/contracts/contracts-list/contracts-list.component.ts
+ M src/app/contracts/facultative-information/facultative-information.component.html
+ M src/app/contracts/facultative-information/facultative-information.component.ts
+ M src/app/shared/components/counterparty-autocomplete/counterparty-autocomplete.component.ts
+ M src/app/shared/components/document-attachments/document-attachments.component.html
+ M src/app/shared/components/document-attachments/document-attachments.component.ts
+ M src/app/shared/models/document.model.ts
+ M src/app/workspaces/reassurance/financial-workspace/financial-workspace-page.component.ts
+?? src/app/contracts/proportional/proportional-config-dialog.component.ts
+?? src/app/contracts/proportional/proportional-contract.component.html
+?? src/app/contracts/proportional/proportional-contract.component.spec.ts
+?? src/app/contracts/proportional/proportional-contract.component.ts
+?? src/app/contracts/proportional/proportional-dialogs.spec.ts
+?? src/app/contracts/proportional/proportional-follow-up.component.ts
+?? src/app/contracts/proportional/proportional-statement-dialog.component.ts
+?? src/app/contracts/shared/contract-cedent-selector.html
+?? src/app/contracts/shared/contract-coverage-selector.html
+?? src/app/contracts/shared/contract-panel-dialog.component.ts
+?? src/app/contracts/shared/contract-reference-selectors.ts
+?? src/app/contracts/shared/contract-reference-state.ts
+?? src/app/contracts/shared/contract-style.directive.ts
+?? src/app/contracts/shared/service-error.spec.ts
+?? src/app/contracts/shared/service-error.ts
+?? src/app/shared/models/proportional.model.ts
+?? src/app/shared/models/treaty-type.util.spec.ts
+?? src/app/shared/models/treaty-type.util.ts
+?? src/app/shared/services/proportional.service.ts
+
+Local verification tooling: artifacts/contact-deployment/Program.cs was extended with guarded Proportional schema/readiness commands. Build/test logs and the verified backup remain in artifacts/. Pre-existing frontend artifacts and the backend version 1 file were preserved.

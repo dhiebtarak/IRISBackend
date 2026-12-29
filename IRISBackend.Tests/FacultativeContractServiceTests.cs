@@ -535,6 +535,8 @@ namespace IRISBackend.Tests
 
         private sealed class FakeCoverageSelectionService : ICoverageSelectionService
         {
+            public Task<ServiceResult<CoverageSelectionPlan>> ValidateTreatyAsync(CoverageSelectionRequestDto? request,CancellationToken cancellationToken=default)=>ValidateAsync(request,cancellationToken);
+
             public List<int> CreatedContractIds { get; } = [];
 
             public List<string> CreatedByUserIds { get; } = [];
@@ -706,6 +708,8 @@ namespace IRISBackend.Tests
 
         private sealed class FakeContractRepository : IContractRepository
         {
+        public Task<Contract?> GetXolContractAsync(int id, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
             private readonly FakeReferenceDataRepository _referenceDataRepository;
             private int _nextContractId = 1;
             private int _nextContractFacId = 1;

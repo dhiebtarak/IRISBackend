@@ -171,8 +171,11 @@ public sealed partial class FinancialWorkflowService
             if (invoiceAmount <= 0m || allocatedAmount + invoiceAmount <= 0m)
                 throw new OutgoingRemittanceValidationException(
                     $"Invoice {invoice.InvoiceNumber} has an invalid amount for remittance generation.");
-            var credits = await _db.InvoiceCreditApplications.AsNoTracking()
+            var credits = await _db.InvoiceCreditApplications.AsNoTrackingWithIdentityResolution()
                 .Include(application => application.AvoirInvoiceNavigation).ThenInclude(avoir => avoir.PanelAllocations)
+                    .ThenInclude(line => line.IdPanelNavigation).ThenInclude(panel => panel.IdCounterpartyNavigation).ThenInclude(counterparty => counterparty.TypeAssignments)
+                .Include(application => application.AvoirInvoiceNavigation).ThenInclude(avoir => avoir.PanelAllocations)
+                    .ThenInclude(line => line.IdCounterpartyNavigation).ThenInclude(counterparty => counterparty.TypeAssignments)
                 .Where(application => application.IsActive && application.IdBankReceipt == receipt.IdBankReceipt
                     && application.TargetInvoiceId == invoice.IdInvoice)
                 .ToListAsync(ct);
@@ -308,6 +311,15 @@ public sealed partial class FinancialWorkflowService
             allocated += result[index];
         }
         return result;
+    }
+
+    private static decimal[] RoundClosingSignedAmounts(IReadOnlyList<RemittanceRef> lines, int precision)
+    {
+        if (lines.Count == 0) return [];
+        var amounts = lines.Select(line => RoundMoney(SignedRemainingPayable(line), precision)).ToArray();
+        var total = RoundMoney(lines.Sum(SignedRemainingPayable), precision);
+        amounts[^1] = RoundMoney(amounts[^1] + total - amounts.Sum(), precision);
+        return amounts;
     }
 
     private static decimal RoundMoney(decimal amount, int precision) =>
@@ -576,12 +588,12 @@ public sealed partial class FinancialWorkflowService
         }
     }
 
-    private static readonly string[] KnownRemittanceSourceTypes = ["Premium", "Claim", "AVOIR", "AVOIR_REFUND"];
+    private static readonly string[] KnownRemittanceSourceTypes = ["Premium", "Claim", "AVOIR", "AVOIR_REFUND", "ProportionalStatement"];
 
     private static decimal RemainingPayable(RemittanceRef x) => x.Status is "Closed" or "Paid" ? 0m : x.NetPayableAmount ?? 0m;
 
     private static decimal SignedRemittanceAmount(string? sourceType, decimal? amount) =>
-        IsAvoirSource(sourceType)
+        IsProportionalSource(sourceType)?amount??0m:IsAvoirSource(sourceType)
             ? -Math.Abs(amount ?? 0m) : Math.Abs(amount ?? 0m);
 
     private static decimal SignedRemittanceAmount(RemittanceRef remittance) =>
@@ -590,14 +602,14 @@ public sealed partial class FinancialWorkflowService
     private static decimal SignedRemainingPayable(RemittanceRef x) =>
         SignedRemittanceAmount(x.SourceType, RemainingPayable(x));
 
-    private static bool ClosingEligible(RemittanceRef x) => x.IsActive && x.IdPanelNavigation is not null
+    private static bool ClosingEligible(RemittanceRef x) => (!x.ProportionalStatementId.HasValue || x.ProportionalValidated) && x.IsActive && x.IdPanelNavigation is not null
         && x.IdPanelNavigation.IdCounterparty == x.IdCounterparty
         && string.Equals(x.IdPanelNavigation.Role?.Trim(), "Reinsurer", StringComparison.OrdinalIgnoreCase)
         && (x.SourceInvoice == null || x.SourceInvoice.IdContract == x.IdPanelNavigation.IdContract)
         && (string.Equals(x.IdPanelNavigation.Status?.Trim(), "Confirmed", StringComparison.OrdinalIgnoreCase) || string.Equals(x.IdPanelNavigation.Status?.Trim(), "Bound", StringComparison.OrdinalIgnoreCase))
         && x.IdCounterpartyNavigation is { IsActive: true } && x.IdCurrencyNavigation is { IsActive: true }
         && x.IdDisbursement is null && (x.Status is "Draft" or "ReadyForDisbursement" or "AwaitingFinanceDisbursement")
-        && RemainingPayable(x) > 0m && !x.ClosingIssuedDate.HasValue
+        && (IsProportionalSource(x.SourceType)?RemainingPayable(x)!=0m:RemainingPayable(x)>0m) && !x.ClosingIssuedDate.HasValue
         && !x.ClosingLines.Any(l => l.IsActive && l.Closing != null && l.Closing.IsActive);
 
     private static RemittanceResponseDto MapOutgoingRemittance(RemittanceRef x)
@@ -684,7 +696,7 @@ public sealed partial class FinancialWorkflowService
         if (remittance is null)
             return NotFound<PrintablePaymentDocumentDto>("Remittance was not found.", "REMITTANCE_NOT_FOUND");
 
-        if (!IsClosingAvoir(remittance.SourceType)
+        if (!IsProportionalSource(remittance.SourceType) && !IsClosingAvoir(remittance.SourceType)
             && !string.Equals(remittance.SourceType?.Trim(), "PREMIUM", StringComparison.OrdinalIgnoreCase))
             return Failure<PrintablePaymentDocumentDto>(
                 "A Closing PDF is available only for Premium and Avoir remittances.",
@@ -756,7 +768,7 @@ public sealed partial class FinancialWorkflowService
         AddText(drawing, dateLabel, dateX, 710, 8, bold: true);
         AddCenteredText(drawing, "REINSURANCE PREMIUM CLOSING", 675, 14, bold: true);
 
-        var isAvoir = IsClosingAvoir(remittance.SourceType);
+        var isAvoir = IsClosingAvoir(remittance.SourceType) || (IsProportionalSource(remittance.SourceType)&&payableAmount<0);
         var netPayable = payableAmount;
         var signedLine = remittance.PremiumSignedLine ?? 0m;
         var deductions = remittance.Deductions ?? 0m;
@@ -767,7 +779,7 @@ public sealed partial class FinancialWorkflowService
             deductions = Math.Abs(deductions);
         }
 
-        var share = panel.SignedSharePct ?? remittance.PartPct;
+        var share = IsProportionalSource(remittance.SourceType)?remittance.PartPct:panel.SignedSharePct ?? remittance.PartPct;
         var fields = new (string Label, string Value)[]
         {
             ("COVERAGE TYPE:", coverage ?? string.Empty),
@@ -820,9 +832,8 @@ public sealed partial class FinancialWorkflowService
         var first = lines[0];
         var currency = first.IdCurrencyNavigation;
         var precision = PanelRemittanceCalculator.Precision(currency.DecimalPlaces);
-        var signedAmounts = lines.Select(line => RoundMoney(SignedRemainingPayable(line), precision)).ToArray();
-        var signedTotal = RoundMoney(lines.Sum(SignedRemainingPayable), precision);
-        signedAmounts[^1] = RoundMoney(signedAmounts[^1] + signedTotal - signedAmounts.Sum(), precision);
+        var signedAmounts = RoundClosingSignedAmounts(lines, precision);
+        var signedTotal = signedAmounts.Sum();
         if (signedTotal <= 0m)
             return Failure<PrintablePaymentDocumentDto>("The selected reinsurer Premium/Avoir lines have no positive net amount payable.", status: StatusCodes.Status409Conflict);
         var now = DateTime.UtcNow;

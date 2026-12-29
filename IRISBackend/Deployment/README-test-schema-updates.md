@@ -43,3 +43,8 @@ Migration rollback refuses to shorten bank columns while identifiers longer than
 ## Claim invoicing — 19 November 2026
 
 Apply `20261119_claim_invoicing_workflow.sql` after the existing claim workflow deployment and before matching API/web deployment. It does not add duplicate claim currency/deductible columns, alter existing financial values or renumber documents. It adds real claim/Avoir and collection-note/remittance links plus approval audit/concurrency fields. See [the implementation/deployment report](../../docs/claim-invoicing-20261119.md) and [hosted PowerShell helper](../../deploy/Deploy-ClaimInvoicing.ps1) for backup-first execution, verification and recovery. Do not execute the imported EF migration chain.
+
+
+## XOL foundation 24 November 2026
+
+Use `20261124_xol_phase1.sql` before the matching XOL API/web deployment, with a confirmed test target and verified backup. See [the complete XOL report](../../docs/xol-phase1-20261124.md) for field changes, API examples, tests and manual checks. This is a repeatable additive deployment; do not run the imported EF migration chain. Existing business data is retained, and no automatic legacy treaty interpretation is performed.

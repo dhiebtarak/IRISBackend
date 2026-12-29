@@ -20,21 +20,21 @@ namespace IRISBackend.Services
                 Code = "QUOTA_SHARE",
                 DisplayName = "Quota Share",
                 Description = "Fixed percentage sharing of premiums and losses.",
-                IsImplemented = false
+                IsImplemented = true
             },
             new()
             {
                 Code = "SURPLUS",
                 DisplayName = "Surplus",
                 Description = "Reinsurance for amounts exceeding a defined retention.",
-                IsImplemented = false
+                IsImplemented = true
             },
             new()
             {
-                Code = "NON_PROPORTIONAL",
-                DisplayName = "Non-Proportional",
-                Description = "Excess-of-loss protection for a portfolio.",
-                IsImplemented = false
+                Code = "XOL",
+                DisplayName = "XOL",
+                Description = "Excess of Loss protection for a portfolio.",
+                IsImplemented = true
             }
         ];
 

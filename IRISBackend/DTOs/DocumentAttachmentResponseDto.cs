@@ -2,6 +2,8 @@ namespace IRISBackend.DTOs;
 
 public sealed class DocumentAttachmentResponseDto
 {
+    public string? ConfidentialityLevel { get; set; }
+
     public int IdDocument { get; set; }
 
     public string FileName { get; set; } = string.Empty;

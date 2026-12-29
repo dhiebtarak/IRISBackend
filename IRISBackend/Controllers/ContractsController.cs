@@ -10,7 +10,7 @@ namespace IRISBackend.Controllers
     [ApiController]
     [Authorize(Roles = IdentityRoles.Employee, Policy = ModuleAccessCatalog.ContractReadPolicy)]
     [Route("api/contracts")]
-    public sealed class ContractsController : ApiControllerBase
+    public sealed partial class ContractsController : ApiControllerBase
     {
         private readonly IContractReadService _contractReadService;
         private readonly IFacultativeContractService _facultativeContractService;

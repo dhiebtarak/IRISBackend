@@ -6,6 +6,8 @@ namespace IRISBackend.Repositories
 {
     public interface IContractRepository
     {
+        Task<Contract?> GetXolContractAsync(int contractId, CancellationToken cancellationToken = default);
+
         Task<IDbContextTransaction> BeginTransactionAsync(CancellationToken cancellationToken = default);
 
         Task<bool> UmrExistsAsync(string umr, int? excludedContractId = null, CancellationToken cancellationToken = default);

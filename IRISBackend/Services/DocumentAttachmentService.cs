@@ -69,6 +69,7 @@ public sealed partial class DocumentAttachmentService : IDocumentAttachmentServi
         var access = await EnsureContractAccessAsync(contractId, cancellationToken);
         if (!access.Succeeded) return Failure<DocumentAttachmentResponseDto>(access);
 
+        if(await IsXolBackOfficeWriteAsync(contractId,cancellationToken))return ServiceResult<DocumentAttachmentResponseDto>.Failure("Back Office document access is read-only.",statusCode:403);
         return await UploadAsync(contractId, null, request, cancellationToken);
     }
 
@@ -99,6 +100,7 @@ public sealed partial class DocumentAttachmentService : IDocumentAttachmentServi
         var panel = await GetAccessiblePanelAsync(contractId, panelId, cancellationToken);
         if (panel is null) return NotFound<DocumentAttachmentResponseDto>();
 
+        if(await IsXolBackOfficeWriteAsync(contractId,cancellationToken))return ServiceResult<DocumentAttachmentResponseDto>.Failure("Back Office document access is read-only.",statusCode:403);
         return await UploadAsync(contractId, panelId, request, cancellationToken);
     }
 
@@ -221,6 +223,7 @@ public sealed partial class DocumentAttachmentService : IDocumentAttachmentServi
             if (panel is null) return NotFound<bool>();
         }
 
+        if(await IsXolBackOfficeWriteAsync(document.IdContract.Value,cancellationToken))return ServiceResult<bool>.Failure("Back Office document access is read-only.",statusCode:403);
         return await ArchiveDocumentAsync(document, cancellationToken);
     }
 
@@ -230,6 +233,13 @@ public sealed partial class DocumentAttachmentService : IDocumentAttachmentServi
         DocumentUploadRequestDto request,
         CancellationToken cancellationToken)
     {
+        var treatyMetadata = request.DocumentType is not null || request.ConfidentialityLevel is not null;
+        if (treatyMetadata)
+        {
+            var proportional = await _db.Contracts.AnyAsync(c => c.IdContract == contractId && c.ContractTreatyProp != null, cancellationToken);
+            if (!proportional || request.DocumentType is not ("Offer emails" or "Confirmation emails" or "Signed slip" or "Treaty statements") || request.ConfidentialityLevel is not ("Internal" or "Restricted" or "Confidential"))
+                return ServiceResult<DocumentAttachmentResponseDto>.Failure("Select a valid treaty document type and confidentiality level.", statusCode:400);
+        }
         StoredDocument? stored = null;
         try
         {
@@ -251,7 +261,7 @@ public sealed partial class DocumentAttachmentService : IDocumentAttachmentServi
             {
                 IdContract = contractId,
                 IdPanel = panelId,
-                DocumentType = panelId.HasValue ? PanelDocumentType : ContractDocumentType,
+                DocumentType = request.DocumentType ?? (panelId.HasValue ? PanelDocumentType : ContractDocumentType),
                 DocumentCategory = panelId.HasValue ? PlacementCategory : ContractCategory,
                 Title = stored.OriginalFileName,
                 Description = null,
@@ -261,7 +271,7 @@ public sealed partial class DocumentAttachmentService : IDocumentAttachmentServi
                 MimeType = stored.MimeType,
                 StorageProvider = LocalStorageProvider,
                 FilePath = stored.RelativePath,
-                ConfidentialityLevel = "Internal",
+                ConfidentialityLevel = request.ConfidentialityLevel ?? "Internal",
                 Status = ActiveStatus,
                 IsActive = true,
                 CreatedAt = DateTime.UtcNow,
@@ -420,12 +430,18 @@ public sealed partial class DocumentAttachmentService : IDocumentAttachmentServi
             : ServiceResult<object>.Failure("Bank receipt was not found.", statusCode: StatusCodes.Status404NotFound);
     }
 
+    private Task<bool> IsXolBackOfficeWriteAsync(int contractId,CancellationToken ct) =>
+        FinancialAccessRules.IsBackOfficer(_httpContextAccessor.HttpContext?.User ?? new ClaimsPrincipal())
+            ? _db.Contracts.AnyAsync(c=>c.IdContract==contractId&&c.TypeOfBusiness=="XOL",ct) : Task.FromResult(false);
+
     private async Task<ContractPanel?> GetAccessiblePanelAsync(int contractId, int panelId, CancellationToken cancellationToken)
     {
         var userId = GetCurrentUserId();
-        return string.IsNullOrWhiteSpace(userId)
-            ? null
-            : await _placementRepository.GetPanelAsync(contractId, panelId, userId, cancellationToken);
+        if(string.IsNullOrWhiteSpace(userId))return null;
+        if(FinancialAccessRules.IsBackOfficer(_httpContextAccessor.HttpContext?.User ?? new ClaimsPrincipal()))
+            return await _db.ContractPanels.AsNoTracking().Include(p=>p.IdContractNavigation)
+                .SingleOrDefaultAsync(p=>p.IdPanel==panelId&&p.IdContract==contractId&&p.IdContractNavigation.IsCurrent,cancellationToken);
+        return await _placementRepository.GetPanelAsync(contractId,panelId,userId,cancellationToken);
     }
 
     private string? GetCurrentUserId()
@@ -452,6 +468,7 @@ public sealed partial class DocumentAttachmentService : IDocumentAttachmentServi
             MimeType = document.MimeType,
             FileSize = document.FileSize ?? 0,
             DocumentType = document.DocumentType,
+            ConfidentialityLevel = document.ConfidentialityLevel,
             CreatedAt = document.CreatedAt,
             CreatedByName = document.CreatedByNavigation?.UserName ?? document.CreatedBy,
             DownloadUrl = $"/api/documents/{document.IdDocument}/download"

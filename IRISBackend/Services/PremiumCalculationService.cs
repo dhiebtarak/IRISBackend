@@ -9,7 +9,7 @@ public sealed record ContractPremiumValues(
     decimal NetPremium,
     decimal SignedSharePercentage);
 
-public sealed class PremiumCalculationService
+public sealed partial class PremiumCalculationService
 {
     public static decimal CalculateCedentCommissionAmount(decimal grossPremium, decimal? percentage, int? currencyDecimalPlaces)
     {
@@ -73,6 +73,7 @@ public sealed class PremiumCalculationService
 
     public IReadOnlyList<string> RecalculatePanels(Contract contract, int? currencyDecimalPlaces)
     {
+        if (contract.ContractTreatyProp is not null) return RecalculateProportionalPanels(contract, currencyDecimalPlaces);
         var allPanels = contract.ContractPanels
             .OrderBy(panel => panel.IdPanel)
             .ToArray();

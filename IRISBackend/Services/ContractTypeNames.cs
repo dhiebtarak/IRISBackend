@@ -27,7 +27,7 @@ namespace IRISBackend.Services
                 "FACULTATIVE" => Facultative,
                 "QUOTASHARE" or "TREATYPROPORTIONALQUOTASHARE" => TreatyProportionalQuotaShare,
                 "SURPLUS" or "TREATYPROPORTIONALSURPLUS" => TreatyProportionalSurplus,
-                "NONPROPORTIONAL" or "TREATYNONPROPORTIONAL" => TreatyNonProportional,
+                "XOL" or "TREATYXOL" or "NONPROPORTIONAL" or "TREATYNONPROPORTIONAL" => TreatyNonProportional,
                 _ => value.Trim()
             };
         }

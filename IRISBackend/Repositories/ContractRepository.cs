@@ -8,7 +8,7 @@ using System.Data.Common;
 
 namespace IRISBackend.Repositories
 {
-    public sealed class ContractRepository : IContractRepository
+    public sealed partial class ContractRepository : IContractRepository
     {
         private readonly IRISBackendContext _dbContext;
         private readonly ILogger<ContractRepository> _logger;

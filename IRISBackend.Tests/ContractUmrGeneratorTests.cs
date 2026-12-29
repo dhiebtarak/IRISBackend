@@ -73,6 +73,8 @@ public sealed class ContractUmrGeneratorTests
 
     private sealed class FakeContractRepository : IContractRepository
     {
+        public Task<Contract?> GetXolContractAsync(int id, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
         private readonly object _sync = new();
         private readonly Dictionary<(int Year, string Type, string Cover), int> _sequences = new();
 

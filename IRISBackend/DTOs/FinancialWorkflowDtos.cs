@@ -762,6 +762,9 @@ public sealed class PremiumDebitNoteResponseDto
 
 public sealed class NotificationResponseDto
 {
+    public int? ContractId {get;set;}
+    public int? InvoiceId {get;set;}
+    public string? ContractType {get;set;}
     public int? ClosingId { get; set; }
     public int IdNotification { get; set; }
     public string NotificationType { get; set; } = string.Empty;
